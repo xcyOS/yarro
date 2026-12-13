@@ -13,6 +13,7 @@ How the project is laid out and why. The reasons matter more than the rules: whe
 | Developer tools (docs checks, i18n checks, snapshots, flake lock) | `shell/dev/` (`yarro-dev`) | not shipped to users |
 | Apps (files, view, play, shot) and the login screen | [xcyOS/apps](https://github.com/xcyOS/apps) and [xcyOS/login](https://github.com/xcyOS/login), each pinning `yarro-px` from this repository | they release and break independently of the shell |
 | niri configuration yarro writes | `config/niri/` (templates), the user's `~/.config/yarro/niri/` (output) | written files are generated, never edited by hand |
+| syndr integration | `shell/src/syndr.rs` (IPC client, settings), `syndrwin.rs` (windows and workspaces from syndr's state), `syntab.rs` (compositor page from syndr's schema) | yarro writes only syndr's `settings.toml`, never the user's `config.toml` |
 | Install, update, release, packaging | the xbps templates in [xcyOS/pkgs](https://github.com/xcyOS/pkgs), `docs/PACKAGING.md` | xbps owns installs and updates; the shell's own updater is off |
 | Checks and measurements | `tools/` (`check.sh`, `golden.sh`, `budget.sh`, `e2e.sh`, `widget-audit.sh`, `lint.sh`) | one command before every commit: `tools/check.sh --fast` |
 | Reference pictures | `tools/golden.txt` (hashes), made by `tools/golden.sh --update` | a visual change must be looked at before it is accepted |
@@ -52,8 +53,8 @@ Exit codes of the command line: `0` done or nothing to do, `1` the work failed o
 
 `tools/check.sh --fast` builds without warnings and runs: i18n and docs checks, every panel rendered in English, text fitting, the widget audit,
 the golden pictures, clippy (a ratchet: warnings may only go down), `cargo deny`, the size and idle budget, unit tests, shell syntax, the niri
-configuration, and the installer dry run. `tools/e2e.sh` clicks the real shell in a nested niri. Both must be green before a commit; CI runs the
-first one on every push.
+configuration, and the installer dry run. `tools/e2e.sh` clicks the real shell in a nested niri. Both must be green before a commit; there is no hosted CI
+(xcyOS uses no GitHub Actions minutes), so the commit is the gate.
 
 **Pictures must not depend on the machine.** The golden run fixes the clock (`YARRO_FROZEN_NOW`), the time zone (UTC), the fonts (only the ones
 in the repository), the icons (none), the programs found (none) and the system state (the mock in `shot.rs`: Wi-Fi, battery, graphs). Anything

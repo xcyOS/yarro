@@ -21,10 +21,14 @@ of the file is kept), unknown keys are ignored: `yarrod config check` lists both
 | `~/.config/yarro/niri/rules.kdl` | the shell (windows, look, games) | no, rewritten |
 | `~/.config/yarro/niri/colors.kdl`, `cursor.kdl` | `yarro recolor` | no, rewritten |
 | `~/.config/yarro/niri/outputs.kdl` | the shell (settings → screens) | no, rewritten |
+| `~/.config/syndr/config.toml` | **you**: yarro never writes it | yes |
+| `~/.config/syndr/settings.toml` | under syndr, the shell (settings → keys, screens, compositor) through `syndr msg settings`; syndr merges it over `config.toml` | through the settings or `syndr msg settings reset KEY` |
+| `~/.local/state/yarro/syndr-settings.json` | the shell: which syndr keys it wrote last, so removed keybindings go away | no |
 | `/var/lib/xcy-login/look/` | the shell: what the login screen is drawn from (`look.json`: palette, language, monitors, layouts; `wall.png`: the wallpaper), yours since the install | no, rewritten |
 | `/var/lib/xcy-login/log/` | the login screen: `greet.log` (its starts, niri's messages), `last` (how the last start went) | no, read with `yarro login status` / `log` |
 | `~/.local/state/yarro/palette.json` | the shell: the derived palette other apps are coloured from | no |
 | `~/.config/xdg-desktop-portal/niri-portals.conf` | the shell (settings → services); kept as is once it no longer starts with `# yarro:` | through the settings |
+| `~/.config/xdg-desktop-portal/syndr-portals.conf` | under syndr, the same: syndr's portal choices with xcy-files as the file dialog | through the settings |
 | `~/.local/state/yarro/install.json` | the installer and `tools/deploy.sh`: version, commit, source, components | no |
 | `~/.local/state/yarro/update.json` | the last update check | no |
 
