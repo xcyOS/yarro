@@ -1227,8 +1227,6 @@ const PAIRS: &[(&str, &str)] = &[
     ("обновить безопасное в терминале", "update the safe ones in a terminal"),
     ("обновить в терминале", "update in a terminal"),
     ("удержано до тебя: ядро, графика, основа системы", "held back for you: kernel, graphics, the base"),
-    ("их ставишь сам, когда можно перезагрузиться: yarro-fedora-update --held", "install these yourself when you can reboot: yarro-fedora-update --held"),
-    ("yarro-fedora-update не найден: считаю все обновления одинаковыми", "yarro-fedora-update not found: counting every update the same"),
     ("загрузка и ядро", "boot and kernel"),
     ("видеодрайверы", "graphics drivers"),
     ("основа системы", "the base of the system"),

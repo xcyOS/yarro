@@ -1,7 +1,9 @@
 // Клавиши: все сочетания niri и шелла. Шелл — их хозяин: таблица по умолчанию здесь,
 // переопределения — в настройках (`binds`: id → "Mod+X", "" — выключено) и свои команды
 // (`customBinds`), итог пишется в ~/.config/yarro/niri/binds.kdl. Руками поверх — свой config.kdl niri:
-// он подключён позже, его сочетания перекрывают наши.
+// он подключён позже, его сочетания перекрывают наши. Под syndr те же сочетания уходят в его settings.toml
+// (`syndr msg settings apply keybindings.<combo>=…`): действия niri — их подобия на холсте (syndr_action),
+// без подобия (столы, колонки) сочетание остаётся за syndr.
 //
 // i18n: inline pairs — у каждого бинда русское и английское название рядом.
 //
@@ -14,6 +16,7 @@ use crate::gfx::{BoxStyle, R};
 use crate::ui::{Act, Cur, Tone, Ui};
 use serde::{Deserialize, Serialize};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym, Modifiers};
+use std::path::Path;
 
 pub struct Bind {
     pub id: &'static str,
@@ -59,21 +62,22 @@ pub const SWITCHES: &[(&str, &str)] = &[
 
 /// раскладка и вариант из настроек клавиатуры самой системы (то, что ставят localectl, установщик
 /// дистрибутива или GNOME): «us,ara» и «,». Формат /etc/vconsole.conf (XKBLAYOUT=us,ara) или
-/// /etc/X11/xorg.conf.d/00-keyboard.conf (Option "XkbLayout" "us,ara")
+/// /etc/X11/xorg.conf.d/00-keyboard.conf (Option "XkbLayout" "us,ara"), или keyboard.conf xcyOS, которую пишет установщик
+/// (XKB_DEFAULT_LAYOUT=us,ru)
 pub fn parse_xkb(text: &str) -> Option<(String, String)> {
-    let grab = |keys: [&str; 2]| -> Option<String> {
+    let grab = |keys: [&str; 3]| -> Option<String> {
         text.lines().find_map(|l| {
             let l = l.trim();
-            if let Some(v) = l.strip_prefix(keys[0]).and_then(|r| r.strip_prefix('=')) {
-                return Some(v.trim().trim_matches('"').to_string());
+            if let Some(v) = [keys[0], keys[2]].iter().find_map(|k| l.strip_prefix(k).and_then(|r| r.strip_prefix('='))) {
+                return Some(v.trim().trim_matches('"').trim_matches('\'').to_string());
             }
             let mut q = l.split('"').filter(|p| !p.trim().is_empty());
             (q.next()?.trim() == "Option" && q.next()? == keys[1]).then(|| q.next().unwrap_or("").to_string())
         })
     };
     let clean = |s: String, extra: &str| s.chars().filter(|c| c.is_ascii_alphanumeric() || extra.contains(*c)).collect::<String>();
-    let layout = clean(grab(["XKBLAYOUT", "XkbLayout"])?, "_-(),");
-    let variant = clean(grab(["XKBVARIANT", "XkbVariant"]).unwrap_or_default(), "_-,");
+    let layout = clean(grab(["XKBLAYOUT", "XkbLayout", "XKB_DEFAULT_LAYOUT"])?, "_-(),");
+    let variant = clean(grab(["XKBVARIANT", "XkbVariant", "XKB_DEFAULT_VARIANT"]).unwrap_or_default(), "_-,");
     (!layout.trim_matches(',').is_empty()).then_some((layout, variant))
 }
 
@@ -81,7 +85,14 @@ fn system_xkb() -> Option<(String, String)> {
     if std::env::var_os("YARRO_FROZEN_NOW").is_some() {
         return None; // pictures do not depend on the keyboard layout of the machine
     }
-    ["/etc/vconsole.conf", "/etc/X11/xorg.conf.d/00-keyboard.conf"].iter().find_map(|p| parse_xkb(&std::fs::read_to_string(p).ok()?))
+    // xcyOS: the installer's pick (keyboard.conf), which xcyos-session also hands every desktop as XKB_DEFAULT_*
+    if let Ok(l) = std::env::var("XKB_DEFAULT_LAYOUT") {
+        if let Some(x) = parse_xkb(&format!("XKB_DEFAULT_LAYOUT={l}\nXKB_DEFAULT_VARIANT={}\n", std::env::var("XKB_DEFAULT_VARIANT").unwrap_or_default())) {
+            return Some(x);
+        }
+    }
+    let home = yarro_px::paths::home().join(".config/xcyos/keyboard.conf");
+    [home.as_path(), Path::new("/etc/xcyos/keyboard.conf"), Path::new("/etc/vconsole.conf"), Path::new("/etc/X11/xorg.conf.d/00-keyboard.conf")].iter().find_map(|p| parse_xkb(&std::fs::read_to_string(p).ok()?))
 }
 
 /// раскладки по языкам системы: LANG и все LC_* (из окружения и /etc/locale.conf). Английский —
@@ -443,7 +454,125 @@ pub fn kdl(set: &crate::config::Settings) -> String {
     l.join("\n") + "\n"
 }
 
+/// a niri key name as syndr's combo: modifiers in lower case, the key as XKB names it (syndr reads any case); wheel
+/// «keys» are niri's own
+pub fn syndr_combo(key: &str) -> Option<String> {
+    if !key_ok(key) || key.contains("Wheel") {
+        return None;
+    }
+    let parts: Vec<&str> = key.split('+').collect();
+    let (k, mods) = parts.split_last()?;
+    let mut out: Vec<String> = mods.iter().map(|m| m.to_lowercase()).map(|m| if m == "control" { "ctrl".into() } else { m }).collect();
+    out.push(if k.chars().count() == 1 { k.to_lowercase() } else { k.to_string() });
+    Some(out.join("+"))
+}
+
+/// a command for `sh -c` (syndr's spawn): arguments with anything but safe characters in single quotes
+fn sh_quote(a: &str) -> String {
+    if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:@%+=,".contains(c)) {
+        a.to_string()
+    } else {
+        format!("'{}'", a.replace('\'', "'\\''"))
+    }
+}
+
+/// niri's action in a bind as syndr's: spawn stays spawn (spawn-sh is already a shell line), window actions take their
+/// canvas counterparts; workspaces, columns and the rest have none
+pub fn syndr_action(act: &str) -> Option<String> {
+    let act = act.trim().trim_end_matches(';').trim();
+    if let Some(line) = act.strip_prefix("spawn-sh ") {
+        return Some(format!("spawn {}", serde_json::from_str::<String>(line.trim()).ok()?));
+    }
+    if let Some(args) = act.strip_prefix("spawn ") {
+        let argv: Vec<String> = args.split('"').skip(1).step_by(2).map(String::from).collect();
+        return (!argv.is_empty()).then(|| format!("spawn {}", argv.iter().map(|a| sh_quote(a)).collect::<Vec<_>>().join(" ")));
+    }
+    let same = match act {
+        "close-window" => "close-window",
+        "fullscreen-window" | "toggle-windowed-fullscreen" => "toggle-fullscreen",
+        "maximize-column" | "maximize-window-to-edges" => "fit-window",
+        "center-column" | "center-window" => "center-window",
+        "power-off-monitors" => "power-off-monitors",
+        "quit" => "quit",
+        "focus-column-left" => "focus-nearest left",
+        "focus-column-right" => "focus-nearest right",
+        "focus-window-or-workspace-up" => "focus-nearest up",
+        "focus-window-or-workspace-down" => "focus-nearest down",
+        "move-column-left" => "move-to-snap left",
+        "move-column-right" => "move-to-snap right",
+        "move-window-up-or-to-workspace-up" => "move-to-snap up",
+        "move-window-down-or-to-workspace-down" => "move-to-snap down",
+        _ => return None,
+    };
+    Some(same.to_string())
+}
+
+/// the shell's bindings as syndr keybindings: the same table, keys and custom commands as for niri
+pub fn syndr_binds(set: &crate::config::Settings) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![];
+    let mut push = |combo: Option<String>, act: Option<String>| {
+        if let (Some(c), Some(a)) = (combo, act) {
+            if !out.iter().any(|(k, _)| k.eq_ignore_ascii_case(&c)) {
+                out.push((c, a));
+            }
+        }
+    };
+    for b in BINDS {
+        let act = if b.id == "files" && !crate::proc::have("xcy-files") { r#"spawn-sh "xdg-open ~";"# } else { b.act };
+        push(syndr_combo(&key_of(set, b)), syndr_action(act));
+    }
+    for c in &set.custom_binds {
+        let cmd = c.cmd.trim();
+        push(syndr_combo(&c.key), (!cmd.is_empty()).then(|| format!("spawn {cmd}")));
+    }
+    out
+}
+
+/// what to send so syndr holds `now` where the shell last wrote `before`: changed and new keys set, dropped keys reset
+/// (pure; keys are settings keys, `keybindings.<combo>` and `input.keyboard.*`)
+pub fn syndr_changes(before: &[(String, String)], now: &[(String, String)]) -> Vec<(String, Option<serde_json::Value>)> {
+    let mut ch: Vec<(String, Option<serde_json::Value>)> = before.iter().filter(|(k, _)| !now.iter().any(|(n, _)| n == k)).map(|(k, _)| (k.clone(), None)).collect();
+    ch.extend(now.iter().filter(|kv| !before.contains(kv)).map(|(k, v)| (k.clone(), Some(serde_json::Value::String(v.clone())))));
+    ch
+}
+
+/// every setting the shell keeps in syndr: its keybindings, and the keyboard layouts when they are the person's own
+/// (otherwise syndr keeps what the system set up)
+pub fn syndr_settings(set: &crate::config::Settings) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = syndr_binds(set).into_iter().map(|(c, a)| (format!("keybindings.{c}"), a)).collect();
+    if !layouts_own(set).is_empty() {
+        v.push(("input.keyboard.layout".into(), layouts(set)));
+        v.push(("input.keyboard.variant".into(), variants(set)));
+    }
+    if !set.kb_switch.is_empty() {
+        v.push(("input.keyboard.options".into(), set.kb_switch.clone()));
+    }
+    v
+}
+
+/// under syndr: hand it the shell's keys through its settings layer, only what changed since the last time (the record
+/// sits in the shell's state folder, so a key the person moves in syndr's own file is not fought over every start)
+fn write_syndr(set: &crate::config::Settings) {
+    let rec = crate::config::state_dir().join("syndr-settings.json");
+    let before: Vec<(String, String)> = std::fs::read_to_string(&rec).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let now = syndr_settings(set);
+    let ch = syndr_changes(&before, &now);
+    if ch.is_empty() {
+        return;
+    }
+    match crate::syndr::apply(&ch) {
+        Ok(_) => {
+            let _ = crate::config::write_atomic(&rec, &serde_json::to_string(&now).unwrap_or_default());
+        }
+        Err(e) => eprintln!("yarrod: syndr did not take the keys: {e}"),
+    }
+}
+
 pub fn write(set: &crate::config::Settings) {
+    if crate::syndr::active() {
+        write_syndr(set);
+        return;
+    }
     let path = crate::dirs::niri_dir().join("binds.kdl");
     let text = kdl(set);
     if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
@@ -826,6 +955,34 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+
+    // under syndr the shell's keys become syndr keybindings: the launcher, the dock and the media keys must reach it
+    #[test]
+    fn niri_binds_become_syndr_keybindings() {
+        use super::{syndr_action, syndr_changes, syndr_combo};
+        assert_eq!(syndr_combo("Mod+Space").as_deref(), Some("mod+Space"));
+        assert_eq!(syndr_combo("Mod+Shift+E").as_deref(), Some("mod+shift+e"));
+        assert_eq!(syndr_combo("Ctrl+Alt+Delete").as_deref(), Some("ctrl+alt+Delete"));
+        assert_eq!(syndr_combo("XF86AudioRaiseVolume").as_deref(), Some("XF86AudioRaiseVolume"));
+        assert_eq!(syndr_combo("Mod+WheelScrollDown"), None);
+        assert_eq!(syndr_combo("Mod+T { spawn \"sh\"; }"), None);
+        assert_eq!(syndr_action(r#"spawn "yarrod" "msg" "launcher";"#).as_deref(), Some("spawn yarrod msg launcher"));
+        assert_eq!(syndr_action(r#"spawn "yarrod" "msg" "dock 1";"#).as_deref(), Some("spawn yarrod msg 'dock 1'"));
+        assert_eq!(syndr_action(r#"spawn-sh "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-";"#).as_deref(), Some("spawn wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"));
+        assert_eq!(syndr_action("close-window;").as_deref(), Some("close-window"));
+        assert_eq!(syndr_action("maximize-column;").as_deref(), Some("fit-window"));
+        assert_eq!(syndr_action("focus-workspace 3;"), None);
+        let set = crate::config::Settings::default();
+        let binds = super::syndr_binds(&set);
+        assert!(binds.contains(&("mod+Space".into(), "spawn yarrod msg launcher".into())), "{binds:?}");
+        assert!(binds.iter().all(|(_, a)| !a.contains("workspace")), "no niri-only action reaches syndr");
+        let c: Vec<_> = binds.iter().map(|(k, _)| k.to_lowercase()).collect();
+        assert!(c.iter().enumerate().all(|(i, k)| !c[..i].contains(k)), "one action per combo");
+        let before = vec![("keybindings.mod+a".to_string(), "spawn a".to_string()), ("keybindings.mod+b".to_string(), "spawn b".to_string())];
+        let now = vec![("keybindings.mod+b".to_string(), "spawn b".to_string()), ("keybindings.mod+c".to_string(), "spawn c".to_string())];
+        assert_eq!(syndr_changes(&before, &now), vec![("keybindings.mod+a".to_string(), None), ("keybindings.mod+c".to_string(), Some(serde_json::json!("spawn c")))]);
+        assert!(syndr_changes(&now, &now).is_empty(), "nothing changed: nothing sent, syndr does not reload");
+    }
     /// раскладки системы: оба формата, с вариантами; мусор отбрасывается
     #[test]
     fn the_system_keyboard_is_read() {
@@ -834,6 +991,8 @@ mod tests {
         let xorg = "Section \"InputClass\"\n        Option \"XkbLayout\" \"us,ara\"\n        Option \"XkbVariant\" \",intl\"\nEndSection\n";
         assert_eq!(super::parse_xkb(xorg), Some(("us,ara".to_string(), ",intl".to_string())));
         assert_eq!(super::parse_xkb("KEYMAP=us\n"), None);
+        // xcyOS's keyboard.conf (the installer's pick)
+        assert_eq!(super::parse_xkb("XKB_DEFAULT_LAYOUT=us,bg\nXKB_DEFAULT_VARIANT=',phonetic'\n"), Some(("us,bg".to_string(), ",phonetic".to_string())));
         assert_eq!(super::parse_xkb("XKBLAYOUT=\"us;rm -rf\"\n").map(|p| p.0), Some("usrm-rf".to_string()));
         assert_eq!(super::parse_xkb("XKBLAYOUT=,\n"), None);
     }

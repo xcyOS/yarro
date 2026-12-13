@@ -193,7 +193,6 @@ mod tests {
             ("fonttab.rs", include_str!("fonttab.rs")),
             ("animtab.rs", include_str!("animtab.rs")),
             ("updtab.rs", include_str!("updtab.rs")),
-            ("sysupd.rs", include_str!("sysupd.rs")),
             ("phone.rs", include_str!("phone.rs")),
             ("diagtab.rs", include_str!("diagtab.rs")),
         ];

@@ -956,7 +956,9 @@ mod signature_tests {
     #[test]
     fn a_real_tag_is_good_only_when_a_trusted_key_signed_it() {
         let d = yarro_px::paths::private_tmp("sig-test").unwrap();
-        let (trusted, other) = (keygen(&d, "trusted"), keygen(&d, "other"));
+        let trusted = keygen(&d, "trusted");
+        // only its key file matters: it signs v-wrong-key below
+        keygen(&d, "other");
         run(&d, "git", &["init", "-q", "-b", "main"]);
         std::fs::write(d.join("f"), "x").unwrap();
         let id = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"];

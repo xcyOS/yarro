@@ -207,6 +207,24 @@ fn parse_ws(v: &Value) -> Ws {
     }
 }
 
+/// one action to the compositor: niri's own, or syndr's requests for it (syndrwin.rs)
+fn send_action(a: &Value) {
+    if crate::syndr::active() {
+        for r in crate::syndrwin::requests(a) {
+            if let Some(e) = crate::syndr::request(&r).and_then(|v| v.get("Err").cloned()) {
+                eprintln!("syndr: {r} → {e}");
+            }
+        }
+        return;
+    }
+    // JUSTIFICATION: request() reads one reply line with a 5 s timeout; EOF reads as an empty line and gives None; this loop waits on the channel, not the socket
+    if let Some(Value::Object(m)) = request(&json!({ "Action": a })) {
+        if let Some(e) = m.get("Err") {
+            eprintln!("niri: {a} → {e}");
+        }
+    }
+}
+
 impl Niri {
     pub fn new() -> Niri {
         let (tx, rx) = mpsc::channel::<Value>();
@@ -230,16 +248,9 @@ impl Niri {
                             }
                         }
                     }
-                    // JUSTIFICATION: request() reads one reply line with a 5 s timeout; EOF reads as an empty line and gives None; this loop waits on the channel, not the socket
-                    let r = request(&json!({ "Action": a }));
-                    if let Some(Value::Object(m)) = r {
-                        if let Some(e) = m.get("Err") {
-                            eprintln!("niri: {a} → {e}");
-                        }
-                    }
+                    send_action(&a);
                     if let Some(b) = later {
-                        // JUSTIFICATION: request() reads one reply line with a 5 s timeout; EOF reads as an empty line and gives None; this loop waits on the channel, not the socket
-                        let _ = request(&json!({ "Action": b }));
+                        send_action(&b);
                     }
                 }
             })
