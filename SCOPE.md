@@ -1,13 +1,11 @@
 # Scope
 
-English · [Русский](SCOPE.ru.md)
-
 What yarro takes on, what it declines, and how a new idea is judged.
 
 ## What yarro is
 
-A pixel-art desktop for the niri Wayland compositor: one shell that draws everything itself, a small family of apps
-(files, view, play, shot, greet, monitor) and a patched niri. It aims to be **light, understandable and trustworthy**:
+The pixel-art desktop of xcyOS, for the syndr Wayland compositor and, as a fully supported second backend, niri: one
+shell that draws everything itself and a small family of apps (files, view, play, shot, greet, monitor). It aims to be **light, understandable and trustworthy**:
 it costs almost nothing when idle, it explains what is happening and why, and it never loses your work or your settings.
 
 ## Identity (decided 2026-12-08)
@@ -38,7 +36,7 @@ Every new card answers these five questions. An idea that fails one needs a writ
 
 ## Out of scope
 
-- Other compositors and X11 sessions. yarro is niri on Wayland.
+- Compositors other than syndr and niri, and X11 sessions.
 - A Linux distribution, install images, or a package manager of its own.
 - A software store, a backup app or audio effects (yarro points to existing ones).
 - A global menu or HUD of running apps' menus (modern toolkits no longer export them).

@@ -22,10 +22,14 @@
 | `~/.config/yarro/niri/rules.kdl` | шелла (окна, вид, игры) | нет, переписывается |
 | `~/.config/yarro/niri/colors.kdl`, `cursor.kdl` | `yarro recolor` | нет, переписывается |
 | `~/.config/yarro/niri/outputs.kdl` | шелла (настройки → экраны) | нет, переписывается |
+| `~/.config/syndr/config.toml` | **твой**: yarro его не пишет | да |
+| `~/.config/syndr/settings.toml` | под syndr — шелла (настройки → клавиши, экраны, композитор) через `syndr msg settings`; syndr накладывает его поверх `config.toml` | через настройки или `syndr msg settings reset KEY` |
+| `~/.local/state/yarro/syndr-settings.json` | шелла: какие ключи syndr он записал последними, чтобы убранные сочетания исчезали | нет |
 | `/var/lib/xcy-login/look/` | шелла: то, из чего рисуется экран входа (`look.json`: палитра, язык, мониторы, раскладки; `wall.png`: обои), твоя с установки | нет, переписывается |
 | `/var/lib/xcy-login/log/` | экрана входа: `greet.log` (его запуски, сообщения niri), `last` (как прошёл последний запуск) | нет, читать `yarro login status` / `log` |
 | `~/.local/state/yarro/palette.json` | шелла: производная палитра, по которой красятся другие программы | нет |
 | `~/.config/xdg-desktop-portal/niri-portals.conf` | шелла (настройки → службы); остаётся как есть, если больше не начинается с `# yarro:` | через настройки |
+| `~/.config/xdg-desktop-portal/syndr-portals.conf` | под syndr — то же: выбор порталов syndr, диалог файлов — xcy-files | через настройки |
 | `~/.local/state/yarro/install.json` | установщика и `tools/deploy.sh`: версия, коммит, источник, компоненты | нет |
 | `~/.local/state/yarro/update.json` | последняя проверка обновлений | нет |
 

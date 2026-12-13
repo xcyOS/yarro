@@ -18,8 +18,9 @@ The desktop shell of [xcyOS](https://github.com/xcyOS), drawn by itself in Rust,
 
 yarro draws the bar, launcher, dock, notifications, lock screen, widgets and settings itself, with no toolkit, and
 idles at about 10-12 MB of RAM. In xcyOS it is the default shell, installed and updated by xbps (the build is
-*package-managed*: the built-in updater is off). Today it still drives niri, as Neri does; the xcyOS work moves it onto
-syndr and the `xcy` data layer (theme, polkit prompts, system state), and keeps niri as a second backend.
+*package-managed*: the built-in updater is off). Under syndr it reads windows, focus, screens and the keyboard layout
+from syndr's IPC and writes keys, screens and compositor options into syndr's `settings.toml`; niri, which Neri was
+built for, stays a fully supported second backend.
 
 ## In xcyOS
 
@@ -32,6 +33,9 @@ syndr and the `xcy` data layer (theme, polkit prompts, system state), and keeps 
   syndr + yarro desktop) or `xbps-install yarro` alone.
 - Runs natively on runit: power through elogind's `loginctl`, health and reports read runit and
   Turnstile, updates are read from xbps.
+- `xcy shell` starts yarro in every syndr session unless you picked another shell there (ADR-X55 in
+  the toolchain). The premier xcyOS ISO edition installs syndr + yarro + xcy-login; the mainstream
+  edition offers niri, Hyprland and mango with their own shells.
 
 ## Building
 
@@ -74,7 +78,8 @@ The binaries land in `shell/target/release/`. Run `tools/check.sh` before every 
   drop, thumbnails, open with. It is also the **file dialog** of every app that uses the portal
   (Firefox, LibreWolf, Chromium, Telegram, Electron, GTK/KDE apps) and answers **show in folder**.
 - **Screen sharing.** OBS, Discord/Equibop and browsers get a pixel «what to share» window from the
-  shell (monitors and windows); the stream itself comes from niri, through the yarro portal.
+  shell (monitors and windows); under niri the stream comes from niri through the yarro portal, under syndr from
+  xdg-desktop-portal-wlr (yarro keeps syndr's own `syndr-portals.conf` choices and only adds xcy-files as the file dialog).
 - **xcy-view.** A fast image viewer and quick editor (rotate, flip, crop, save as, wallpaper),
   real pixels when zoomed, GIF/WebP animation. Photo viewers open as floating windows.
 - **xcy-play.** A video and music player in the same pixels: every format ffmpeg knows,
@@ -82,13 +87,17 @@ The binaries land in `shell/target/release/`. Run `tools/check.sh` before every 
   order, resume where you stopped, speed, frame step, saving a frame, a «pixel» scaling mode.
   libmpv is loaded at run time (the only dependency); the screen stays on while a video plays.
 - **Screens.** Settings → screens: drag monitors into place, pick resolution, refresh rate, scale,
-  rotation and VRR; applied through `~/.config/yarro/niri/outputs.kdl`, reverted after 15 s unless kept.
-- **Login screen.** Our own: xcy-login draws the lock screen's face inside niri, greetd (a 650 KB
+  rotation and VRR, reverted after 15 s unless kept. Under syndr the page talks to syndr directly: scales in fine
+  steps that stay crisp, a one-click scale from the monitor's pixel density, 8- or 10-bit colour and VRR always or
+  only in fullscreen; under niri it writes `~/.config/yarro/niri/outputs.kdl`.
+- **Compositor settings (syndr).** Settings → devices → compositor shows every option syndr documents, drawn from
+  syndr's own schema, applied at once and kept in syndr's `settings.toml` beside your `config.toml`.
+- **Login screen.** Our own: xcy-login draws the lock screen's face inside syndr (or niri), greetd (a 650 KB
   daemon in Rust) checks the password and starts the session. No Qt, no SDDM. It follows the shell:
   palette, wallpaper, language, monitors, keyboard layouts; if it ever cannot start, greetd's text
   login takes that one boot, so the machine always lets you in. Settings → system → login screen:
   its wallpaper, veil, clock, user list, power buttons, a preview and how its last start went.
-- **Desk mode.** Toggle niri between tiling and a classic floating desktop with DE-style title
+- **Desk mode (niri).** Toggle niri between tiling and a classic floating desktop with DE-style title
   bars, a resize corner on every window, click to focus and raise, minimize/restore and a task
   list in the bar.
 - **Games.** Settings → games: game windows open fullscreen with VRR (and tearing where the compositor supports it),
@@ -99,8 +108,8 @@ The binaries land in `shell/target/release/`. Run `tools/check.sh` before every 
 - **Every key rebindable.** Settings → keys: all niri and shell bindings by category, press the
   new keys right there (even ones niri itself uses), conflicts are freed and named, add your own
   commands. Keyboard layouts too: by default they follow the system languages (an English system
-  gets `us`, a Russian one `us,ru`), any xkb codes and the switch combination are a choice. Written
-  to `~/.config/yarro/niri/binds.kdl`.
+  gets `us`, a Russian one `us,ru`), any xkb codes and the switch combination are a choice. Under syndr they
+  go to syndr's `settings.toml` (`keybindings.*`, `input.keyboard.*`), under niri to `~/.config/yarro/niri/binds.kdl`.
 - **One palette everywhere.** Seven presets or any custom accent recolor the shell, wallpaper,
   niri borders, kitty, foot, cava, starship, btop, fastfetch (the yarro jellyfish), Qt/KDE and GTK apps, the browser's menus (its
   own theme stays yours), the pixel cursor and the login screen at once; your own templates
@@ -226,6 +235,9 @@ yarrod binds list                  # keybindings: id, keys, action
   dock, windows (gaps between windows and from the screen edges, floating rules, cursor), screens, keys,
   screenshots, games, system, login screen, Bluetooth, notifications (where the cards and the OSD go, on a
   map), services (tray, polkit, portals, covers: each can be handed to another program), updates.
+- **syndr**: yarro never edits `~/.config/syndr/config.toml`; everything it changes lands in
+  `~/.config/syndr/settings.toml`, which syndr merges over it (`syndr msg settings get` shows where a value comes
+  from, `syndr msg settings reset KEY` drops yarro's choice). The taskbar shows one workspace per screen.
 - **niri**: your `~/.config/niri/config.kdl` stays yours: yarro adds one include line at its top
   (`yarro niri connect`, `yarro niri disconnect` takes it out), and what you write below it wins. The
   line brings `~/.config/yarro/niri/yarro.kdl`: the shell's keys (`binds.kdl`), window rules, blur and
@@ -233,7 +245,7 @@ yarrod binds list                  # keybindings: id, keys, action
   each switched in settings → system → niri.
 - **IPC**: `yarrod msg <command>`, where the command is one of `launcher`, `launcher TEXT` (with TEXT typed in; `?`, `/` and `>` too), `clipboard`,
   `power`, `settings`, `lock`, `bar`, `stacking`, `minimize`, `restore`, `edit`, `reload`,
-  `restart`, `quit`, `settings TAB`, `profile` (next power profile), `popup cal|sound|media|net|bt|sys|profile|tray`, `screenshot [area|window|screen]`,
+  `restart`, `quit`, `settings TAB`, `profile` (next power profile), `popup cal|sound|media|net|bt|sys|profile|tray` (`cal` also holds the notification history), `screenshot [area|window|screen]`,
   `walls` (the wallpaper picker), `wallpaper [PATH]` (no path: the generated pixel wallpaper), `curtain [on|off]` (privacy curtain), `cast-hide` (click a window: its app turns black in screen sharing, or visible again), `night [on|off|toggle|always|schedule|temp K]` (night light: switch, all day or on a schedule, temperature),
   `media play-pause|next|previous|player` (to the player the bar shows; `player` switches to the next one, as a click on its name in the music popup does).
 - **xcy-files**: `~/.config/yarro/files.json` (also from its ≡ menu → settings). `xcy-files
