@@ -201,6 +201,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpeg-decoder"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
+
+[[package]]
 name = "kurbo"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -267,28 +273,6 @@ checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
 dependencies = [
  "num-traits",
  "pxfm",
-]
-
-[[package]]
-name = "yarro-px"
-version = "3.3.0"
-dependencies = [
- "ab_glyph",
- "image",
- "libc",
- "resvg",
- "serde",
- "serde_json",
- "unicode-bidi",
-]
-
-[[package]]
-name = "yarro-px-fuzz"
-version = "0.0.0"
-dependencies = [
- "libfuzzer-sys",
- "yarro-px",
- "serde_json",
 ]
 
 [[package]]
@@ -576,6 +560,29 @@ name = "xmlwriter"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
+
+[[package]]
+name = "yarro-px"
+version = "3.3.1"
+dependencies = [
+ "ab_glyph",
+ "image",
+ "jpeg-decoder",
+ "libc",
+ "resvg",
+ "serde",
+ "serde_json",
+ "unicode-bidi",
+]
+
+[[package]]
+name = "yarro-px-fuzz"
+version = "0.0.0"
+dependencies = [
+ "libfuzzer-sys",
+ "serde_json",
+ "yarro-px",
+]
 
 [[package]]
 name = "zlib-rs"

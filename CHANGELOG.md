@@ -9,6 +9,8 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 
 ## Unreleased
 
+- **Fixed:** under syndr the file-dialog choice (settings → services, xcy-files) now applies: yarro writes `syndr-portals.conf`, which is the file xdg-desktop-portal reads there, keeping syndr's own screen-share and screenshot portals.
+- **Faster under syndr:** while you pan or zoom, the state syndr sends every frame is read once per batch, so yarro parses only the newest one.
 - **yarro is syndr's shell:** under syndr the taskbar, workspaces and window list follow syndr itself (one workspace per screen; windows open, close, take focus and fullscreen live), the keyboard-layout indicator shows syndr's layout, and focus, close, fullscreen and maximize from the bar act in syndr. Shortcuts from settings → keys and your keyboard layout are written to syndr's `settings.toml`, so they work there without a niri config. The greeter wallpaper uses syndr's screen size, and the first-run welcome skips the niri step.
 - **Keyboard layout on Void:** the layout is read from `XKB_DEFAULT_LAYOUT`, then `~/.config/xcyos/keyboard.conf` or `/etc/xcyos/keyboard.conf`, then the console and Xorg settings.
 - **Removed:** the old Fedora system-update helper code (the `yarro-fedora-update` helper had already left the fork; its buttons were never shown) and its check; the updates page covers system updates.

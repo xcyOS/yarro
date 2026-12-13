@@ -153,6 +153,23 @@ pub fn requests(a: &Value) -> Vec<Value> {
 }
 
 /// the thread that follows syndr's state and passes niri-shaped events to the shell; reconnects when syndr restarts
+/// the newest whole line already read: while syndr pans (a State per frame) the snapshots queued behind it are
+/// superseded, each one is the whole state, so only the last is parsed. None — the connection is gone
+fn latest_line<'a, R: std::io::Read>(rd: &mut BufReader<R>, line: &'a mut String) -> Option<&'a str> {
+    line.clear();
+    if rd.read_line(line).ok()? == 0 {
+        return None;
+    }
+    // buffer(), not fill_buf(): only what has already arrived; fill_buf would wait for the next event
+    while rd.buffer().contains(&b'\n') {
+        line.clear();
+        if rd.read_line(line).ok()? == 0 {
+            return None;
+        }
+    }
+    Some(line.trim_end())
+}
+
 pub fn spawn_stream(send: impl Fn(Value) + Send + 'static) {
     std::thread::Builder::new()
         .name("syndr-events".into())
@@ -162,9 +179,10 @@ pub fn spawn_stream(send: impl Fn(Value) + Send + 'static) {
                     if s.write_all(b"\"Subscribe\"\n").is_ok() {
                         // a new connection starts from scratch: the whole list again, no «new window» for each
                         let mut seen = Seen::default();
-                        for line in BufReader::new(s).lines() {
-                            let Ok(line) = line else { break };
-                            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                        let mut rd = BufReader::new(s);
+                        let mut line = String::new();
+                        while let Some(last) = latest_line(&mut rd, &mut line) {
+                            let Ok(v) = serde_json::from_str::<Value>(last) else { continue };
                             let Some(state) = v.get("State") else { continue };
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
                             for e in translate(&mut seen, state, now) {
@@ -205,6 +223,14 @@ mod tests {
         for e in evs {
             n.handle(e);
         }
+    }
+
+    #[test]
+    fn only_the_newest_queued_snapshot_is_read() {
+        let mut rd = std::io::BufReader::new(&b"{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n"[..]);
+        let mut line = String::new();
+        assert_eq!(latest_line(&mut rd, &mut line), Some("{\"a\":3}"));
+        assert_eq!(latest_line(&mut rd, &mut line), None);
     }
 
     #[test]

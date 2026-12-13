@@ -21,19 +21,31 @@ pub fn portals_conf(s: &Settings) -> String {
     )
 }
 
+/// syndr's portals: a user file replaces syndr's /etc one whole, so it repeats it and changes only the file dialogs.
+/// The screen share stays wlr: yarro-agents records through org.gnome.Mutter.ScreenCast, which syndr does not offer
+pub fn syndr_portals_conf(s: &Settings) -> String {
+    let fc = if s.portal_files && crate::proc::have("xcy-files") { "xcy-files;gtk;" } else { "gtk;" };
+    format!(
+        "{PORTALS_HEAD}\n# file dialogs come from xcy-files; the rest as syndr ships it\n[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser={fc}\norg.freedesktop.impl.portal.ScreenCast=wlr;cosmic\norg.freedesktop.impl.portal.Screenshot=wlr\norg.freedesktop.impl.portal.Secret=gnome-keyring\norg.freedesktop.impl.portal.Inhibit=none\n"
+    )
+}
+
 /// переписать, если файла нет или он наш; свой (без «# yarro:») — не трогаем
 pub fn write_portals(s: &Settings) {
-    let p = crate::config::config_dir().join("xdg-desktop-portal/niri-portals.conf");
+    // xdg-desktop-portal reads <desktop>-portals.conf for XDG_CURRENT_DESKTOP: under syndr the niri file is never read
+    let syndr = crate::syndr::active();
+    let name = if syndr { "syndr-portals.conf" } else { "niri-portals.conf" };
+    let p = crate::config::config_dir().join("xdg-desktop-portal").join(name);
     // файл без нашей метки — свой у человека, не трогаем; тот же текст write_atomic не пишет (а зовут
     // сюда каждое изменение настроек, каждый шаг ползунка)
     // без наших бэкендов свой файл не заводим (порталы — как их отдаёт niri)
     let mine = match std::fs::read_to_string(&p) {
         // до переименования метка была «# yami:»
         Ok(t) => t.starts_with("# yarro:") || t.starts_with("# yami:"),
-        Err(_) => crate::proc::have("xcy-files") || crate::proc::have("yarro-agents"),
+        Err(_) => crate::proc::have("xcy-files") || (!syndr && crate::proc::have("yarro-agents")),
     };
     if mine {
-        let _ = crate::config::write_atomic(&p, &portals_conf(s));
+        let _ = crate::config::write_atomic(&p, &if syndr { syndr_portals_conf(s) } else { portals_conf(s) });
     }
 }
 
@@ -190,5 +202,14 @@ mod alive_tests {
             None => std::env::remove_var("XDG_RUNTIME_DIR"),
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn syndr_portals_keep_wlr_screencast_and_never_pick_yarro_agents() {
+        let c = super::syndr_portals_conf(&super::Settings::default());
+        assert!(c.starts_with(super::PORTALS_HEAD), "marked as ours, so later writes may replace it");
+        assert!(c.contains("ScreenCast=wlr;cosmic") && c.contains("Screenshot=wlr"));
+        assert!(!c.contains("yarro-agents") && !c.contains("gnome;"), "syndr has no Mutter ScreenCast for yarro-agents or gnome");
+        assert!(c.contains("FileChooser="));
     }
 }
