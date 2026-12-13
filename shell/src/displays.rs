@@ -187,13 +187,15 @@ pub fn syndr_out(o: &Value) -> Out {
     let modes: Vec<Mode> = o["modes"].as_array().map(|a| a.iter().map(|m| Mode { w: m["width"].as_i64().unwrap_or(0) as i32, h: m["height"].as_i64().unwrap_or(0) as i32, mhz: m["refresh_mhz"].as_i64().unwrap_or(0) as i32, pref: m["preferred"].as_bool().unwrap_or(false) }).collect()).unwrap_or_default();
     let cur = o["modes"].as_array().and_then(|a| a.iter().position(|m| m["current"].as_bool().unwrap_or(false)));
     let name = s("name");
+    // выключенный syndr-ом экран подключён, но тёмный: в списке есть, на схеме нет
+    let on = o["enabled"].as_bool().unwrap_or(true);
     Out {
         desc: format!("{} {}", s("make"), s("model")).trim().to_string(),
         mm: (o["size_mm"][0].as_i64().unwrap_or(0), o["size_mm"][1].as_i64().unwrap_or(0)),
         mode: cur.or_else(|| modes.iter().position(|m| m.pref)).unwrap_or(0),
         modes,
-        on: true,
-        live: true,
+        on,
+        live: on,
         x: o["position"][0].as_i64().unwrap_or(0) as i32,
         y: o["position"][1].as_i64().unwrap_or(0) as i32,
         scale: o["scale"].as_f64().unwrap_or(1.0),
@@ -216,12 +218,18 @@ pub fn syndr_out(o: &Value) -> Out {
 /// правки syndr: только то, что изменилось; сдвинули хоть один экран — места всех, от 0,0
 pub fn syndr_changes(outs: &[Out], orig: &[Out]) -> Vec<(String, Option<Value>)> {
     let mut v: Vec<(String, Option<Value>)> = vec![];
-    let moved = outs.iter().any(|o| orig.iter().find(|p| p.name == o.name).is_none_or(|p| (p.x, p.y) != (o.x, o.y)));
-    let mx = outs.iter().map(|o| o.x).min().unwrap_or(0);
-    let my = outs.iter().map(|o| o.y).min().unwrap_or(0);
+    let moved = outs.iter().filter(|o| o.on).any(|o| orig.iter().find(|p| p.name == o.name).is_none_or(|p| (p.x, p.y) != (o.x, o.y)));
+    let mx = outs.iter().filter(|o| o.on).map(|o| o.x).min().unwrap_or(0);
+    let my = outs.iter().filter(|o| o.on).map(|o| o.y).min().unwrap_or(0);
     for o in outs {
         let key = |f: &str| format!("outputs.{}.{f}", o.entry);
         let p = orig.iter().find(|p| p.name == o.name);
+        if p.is_some_and(|p| p.on != o.on) {
+            v.push((key("enabled"), Some(Value::from(o.on))));
+        }
+        if !o.on {
+            continue;
+        }
         let (m, pm) = (o.cur(), p.map(|p| p.cur()));
         if pm.as_ref() != Some(&m) {
             v.push((key("mode"), Some(Value::from(format!("{}x{}@{}", m.w, m.h, (m.mhz + 500) / 1000)))));
@@ -386,6 +394,10 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         crate::settings::opt_btn(ui, R::new(vx, y, half, 26), "VRR", v, Act::Disp("vrr"));
     } else {
         ui.text_in(PX, R::new(vx + 26, y + 2, half - 26, 20), "VRR не поддерживается", t.text_faint);
+    }
+    // syndr гасит экран, не отключая его: CRTC свободен, второй монитор не делит полосу с игрой
+    if syndr {
+        ui.toggle(R::new(b.x + half + 12, y, half, 26), "включён", "", o.on, Act::Disp("on"));
     }
     y += 30;
     if o.live && live.len() > 1 {
@@ -747,6 +759,25 @@ mod syndr_tests {
         moved[0].x = 300;
         assert_eq!(syndr_changes(&moved, &orig), vec![("outputs.Odyssey G75F.position".to_string(), Some(json!([0, 0])))]);
     }
+
+    #[test]
+    fn a_parked_screen_reads_off_and_switching_writes_only_enabled() {
+        let mut aoc = g7();
+        aoc["name"] = json!("DP-2");
+        aoc["config_entry"] = json!("Q3279VWF");
+        aoc["enabled"] = json!(false);
+        let orig = vec![syndr_out(&g7()), syndr_out(&aoc)];
+        assert!(!orig[1].on && !orig[1].live);
+        assert!(syndr_out(&g7()).on, "no field: an older syndr, on");
+        let mut now = orig.clone();
+        now[1].on = true;
+        assert_eq!(syndr_changes(&now, &orig), vec![("outputs.Q3279VWF.enabled".to_string(), Some(json!(true)))]);
+        let mut off = vec![orig[0].clone(), now[1].clone()];
+        let lit = off.clone();
+        off[1].on = false;
+        off[1].x = 9000;
+        assert_eq!(syndr_changes(&off, &lit), vec![("outputs.Q3279VWF.enabled".to_string(), Some(json!(false)))], "a dark screen has no place to write");
+    }
 }
 
 #[cfg(test)]
@@ -898,7 +929,7 @@ impl App {
             return;
         }
         let Some(m) = DMode::of(k) else { return };
-        // syndr не выключает экраны: режимы «только этот / второй» ему не к чему — страница экранов
+        // под syndr — страница экранов: выключатель у каждого экрана (режимы держатся на встроенном)
         if crate::syndr::active() {
             self.open_settings_tab("screens");
             return;
