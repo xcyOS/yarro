@@ -165,6 +165,11 @@ pub fn evaluate(p: &Probe) -> Vec<Finding> {
     v
 }
 
+/// niri is not the yarro build (or missing): worth a note only where niri is the compositor, never in a syndr session
+fn plain_niri(niri_session: bool, version: Option<&str>) -> bool {
+    niri_session && !version.is_some_and(|v| v.contains("yarro"))
+}
+
 /// systemd writes «-» inside a name as \x2d: show the name the person knows
 pub fn unit_name(raw: &str) -> String {
     let mut out = String::new();
@@ -224,7 +229,9 @@ pub fn probe() -> Probe {
     p.shell_crashes = crashes_last_day().max(crate::crashlog::last_day());
     p.no_sound = std::process::Command::new("pactl").args(["list", "short", "sinks"]).env("LC_ALL", "C").output().map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim().is_empty()).unwrap_or(false);
     p.offline = !interface_up();
-    p.no_screen = std::process::Command::new("niri").args(["msg", "--json", "outputs"]).output().ok().filter(|o| o.status.success()).and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()).map(|v| v.as_object().map(|m| m.is_empty()).unwrap_or(false)).unwrap_or(false);
+    // the niri checks only where niri can be the compositor: syndr's outputs are on its own screens page
+    let niri = !crate::syndr::active();
+    p.no_screen = niri && std::process::Command::new("niri").args(["msg", "--json", "outputs"]).output().ok().filter(|o| o.status.success()).and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()).map(|v| v.as_object().map(|m| m.is_empty()).unwrap_or(false)).unwrap_or(false);
     p.agents_down = yarro_px::paths::pids("yarro-agents", "").is_empty();
     p.script_hits = crate::plugins::disabled();
     if let Some(o) = (init == crate::initsys::Init::Systemd).then(|| std::process::Command::new("systemctl").args(["--failed", "--no-legend", "--plain"]).output().ok()).flatten() {
@@ -232,7 +239,7 @@ pub fn probe() -> Probe {
     }
     p.safe_mode = crate::crashlog::safe() || crate::crashlog::safe_marker();
     p.broken_config = crate::cfgsnap::broken_files().first().map(|f| f.display().to_string());
-    p.plain_niri = !std::process::Command::new("niri").arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).contains("yarro")).unwrap_or(false);
+    p.plain_niri = plain_niri(niri, std::process::Command::new("niri").arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).as_deref());
     p
 }
 
@@ -309,6 +316,16 @@ pub fn cli(args: &[&str]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // a syndr session has no niri at all: «niri is not the yarro build» there was noise on every xcyOS desktop
+    #[test]
+    fn the_niri_note_stays_out_of_a_syndr_session() {
+        assert!(!plain_niri(false, None));
+        assert!(!plain_niri(false, Some("niri 25.08 (stock)")));
+        assert!(plain_niri(true, Some("niri 25.08 (stock)")));
+        assert!(plain_niri(true, None), "niri session with no niri binary to ask: the note stays");
+        assert!(!plain_niri(true, Some("niri 25.08 (yarro 3.4)")));
+    }
 
     fn ids(p: &Probe) -> Vec<&'static str> {
         evaluate(p).iter().map(|f| f.id).collect()
