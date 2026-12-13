@@ -1983,4 +1983,10 @@ const PL: &[(&str, &str)] = &[
     ("syndr is not running: this page is for a syndr session", "syndr nie działa: ta strona jest dla sesji syndr"),
     ("brings back the value from config.toml or the default", "przywraca wartość z config.toml lub domyślną"),
     ("color depth", "głębia koloru"),
+    ("by density: {}", "wg gęstości: {}"),
+    ("{}-bit", "{} bity"),
+    ("desktop {}×{} points: apps draw straight at this scale", "pulpit {}×{} punktów: aplikacje rysują od razu w tej skali"),
+    ("scanout {} · VRR on now", "wyjście {} · VRR teraz włączone"),
+    ("scanout {} · VRR off now", "wyjście {} · VRR teraz wyłączone"),
+    ("syndr did not answer", "syndr nie odpowiedział"),
 ];

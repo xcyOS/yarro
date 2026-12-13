@@ -438,6 +438,9 @@ impl App {
             "login" => self.st.login_probe = crate::login::probe(),
             "diag" => self.st.diag = Some(crate::diagtab::collect()),
             "look" if self.st.sets.is_none() => self.sets_load(),
+            // also when the page is opened from outside (IPC `settings screens`, search, Super+P)
+            "screens" => self.disp_open(),
+            "syndr" => self.syn_open(),
             _ => {}
         }
     }

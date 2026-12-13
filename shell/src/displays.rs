@@ -50,6 +50,9 @@ pub struct Out {
     pub suggest: f64,
     /// под каким именем экран в [[outputs]] syndr (разъём или монитор)
     pub entry: String,
+    /// syndr: формат кадра на самом деле (XRGB2101010 — 10 бит дошли до экрана) и VRR сейчас
+    pub format: String,
+    pub vrr_live: bool,
 }
 
 impl Out {
@@ -203,6 +206,8 @@ pub fn syndr_out(o: &Value) -> Out {
         },
         bits: o["bit_depth"].as_u64().unwrap_or(8) as u8,
         suggest: o["suggested_scale"].as_f64().unwrap_or(0.0),
+        format: o["scanout_format"].as_str().unwrap_or("").to_string(),
+        vrr_live: o["vrr_active"].as_bool().unwrap_or(false),
         entry: o["config_entry"].as_str().filter(|e| !e.is_empty()).map(str::to_string).unwrap_or_else(|| name.clone()),
         name,
     }
@@ -298,7 +303,11 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let d = &st.disp;
     let mut y = crate::settings::title(ui, b.x, b.y, b.w, "экраны — тащи мышкой, чтобы расставить");
     if d.outs.is_empty() {
-        ui.text_in(PX, R::new(b.x, y, b.w, 20), "niri не ответил (NIRI_SOCKET?)", t.text_faint);
+        if crate::syndr::active() {
+            ui.text_in(PX, R::new(b.x, y, b.w, 20), &crate::tf!("syndr не ответил", "syndr did not answer", "o syndr não respondeu"), t.text_faint);
+        } else {
+            ui.text_in(PX, R::new(b.x, y, b.w, 20), "niri не ответил (NIRI_SOCKET?)", t.text_faint);
+        }
         return;
     }
     // syndr экраны не выключает: режимов «только этот / только второй» у него нет
@@ -392,6 +401,12 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     if syndr {
         let (w, h) = o.size();
         ui.text_in(PX, R::new(b.x, y, b.w, 20), &crate::tf!("рабочий стол {}×{} точек: программы рисуют сразу в этом масштабе", "desktop {}×{} points: apps draw straight at this scale", "área de trabalho {}×{} pontos: os apps desenham direto nesta escala", w, h), t.text_faint);
+        // что дошло до экрана на самом деле: 10 бит могли не пройти по кабелю, VRR включается по окну
+        if !o.format.is_empty() {
+            y += 22;
+            let live = if o.vrr_live { crate::tf!("кадр {} · VRR сейчас включён", "scanout {} · VRR on now", "saída {} · VRR ligado agora", o.format) } else { crate::tf!("кадр {} · VRR сейчас выключен", "scanout {} · VRR off now", "saída {} · VRR desligado agora", o.format) };
+            ui.text_in(PX, R::new(b.x, y, b.w, 20), &live, t.text_faint);
+        }
     } else {
         ui.text_in(PX, R::new(b.x, y, b.w, 20), if crisp { "масштаб целый — пиксели чёткие" } else { "дробный масштаб размывает пиксельный шрифт" }, if crisp { t.text_faint } else { t.ember });
     }
@@ -691,7 +706,7 @@ pub fn mock() -> Vec<Out> {
 pub fn mock_syndr() -> Vec<Out> {
     let o = serde_json::json!({"name": "HDMI-A-1", "make": "Samsung Electric Company", "model": "Odyssey G75F", "config_entry": "Odyssey G75F", "size_mm": [930, 390],
         "modes": [{"width": 5120, "height": 2160, "refresh_mhz": 179960, "preferred": false, "current": true}, {"width": 5120, "height": 2160, "refresh_mhz": 60000, "preferred": true, "current": false}, {"width": 3840, "height": 2160, "refresh_mhz": 60000, "preferred": false, "current": false}],
-        "scale": 1.0, "suggested_scale": 1.25, "position": [0, 0], "transform": "normal", "vrr_support": "supported", "vrr_mode": "fullscreen", "bit_depth": 10});
+        "scale": 1.0, "suggested_scale": 1.25, "position": [0, 0], "transform": "normal", "vrr_support": "supported", "vrr_mode": "fullscreen", "bit_depth": 10, "scanout_format": "XRGB2101010", "vrr_active": false});
     vec![syndr_out(&o)]
 }
 
@@ -883,6 +898,11 @@ impl App {
             return;
         }
         let Some(m) = DMode::of(k) else { return };
+        // syndr не выключает экраны: режимы «только этот / второй» ему не к чему — страница экранов
+        if crate::syndr::active() {
+            self.open_settings_tab("screens");
+            return;
+        }
         if self.st.modal == Some(crate::app::Modal::Settings) {
             let outs = load();
             self.apply_mode(&outs, m);

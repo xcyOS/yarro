@@ -2025,4 +2025,10 @@ const AR: &[(&str, &str)] = &[
     ("syndr is not running: this page is for a syndr session", "syndr لا يعمل: هذه الصفحة لجلسة syndr"),
     ("brings back the value from config.toml or the default", "يعيد القيمة من config.toml أو الافتراضية"),
     ("color depth", "عمق الألوان"),
+    ("by density: {}", "حسب الكثافة: {}"),
+    ("{}-bit", "{} بت"),
+    ("desktop {}×{} points: apps draw straight at this scale", "سطح المكتب {}×{} نقطة: ترسم التطبيقات مباشرة بهذا المقياس"),
+    ("scanout {} · VRR on now", "الإخراج {} · VRR مفعّل الآن"),
+    ("scanout {} · VRR off now", "الإخراج {} · VRR متوقف الآن"),
+    ("syndr did not answer", "لم يردّ syndr"),
 ];

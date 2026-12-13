@@ -22,12 +22,6 @@ impl App {
                 self.st.search_field.set("");
                 self.st.field_focus = None;
                 self.keys_capture(None);
-                if *id == "screens" {
-                    self.disp_open();
-                }
-                if *id == "syndr" {
-                    self.syn_open();
-                }
                 self.tab_probe();
             }
             Act::SPreset(i) => {

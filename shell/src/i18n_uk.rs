@@ -1983,4 +1983,10 @@ const UK: &[(&str, &str)] = &[
     ("syndr is not running: this page is for a syndr session", "syndr не запущено: ця сторінка для сеансу syndr"),
     ("brings back the value from config.toml or the default", "повертає значення з config.toml або типове"),
     ("color depth", "глибина кольору"),
+    ("by density: {}", "за щільністю: {}"),
+    ("{}-bit", "{} біт"),
+    ("desktop {}×{} points: apps draw straight at this scale", "стільниця {}×{} точок: програми малюють одразу в цьому масштабі"),
+    ("scanout {} · VRR on now", "кадр {} · VRR зараз увімкнено"),
+    ("scanout {} · VRR off now", "кадр {} · VRR зараз вимкнено"),
+    ("syndr did not answer", "syndr не відповів"),
 ];
