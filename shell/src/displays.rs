@@ -1,6 +1,8 @@
 // Экраны (настройки → экраны): расположение мышкой, разрешение, частота, масштаб, поворот, VRR.
 // Состояние берём у niri (IPC Outputs), применяем записью ~/.config/yarro/niri/outputs.kdl —
-// niri перечитывает конфиг сам. После применения 15 с на «оставить», иначе откат.
+// niri перечитывает конфиг сам. Под syndr — его IPC: `Outputs` и одна правка `Settings Apply`
+// (settings.toml syndr), там же глубина цвета и дробный масштаб с подсказкой по плотности
+// пикселей. После применения 15 с на «оставить», иначе откат.
 
 use crate::app::{App, SKind, State};
 use crate::font::PX;
@@ -12,6 +14,8 @@ use std::time::{Duration, Instant};
 
 const REVERT_S: u64 = 15;
 const SCALES: &[f64] = &[1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+/// syndr: дробный масштаб родной (wp-fractional-scale, логический размер целый) — шаг мельче
+const SCALES_FINE: &[f64] = &[1.0, 1.1, 1.2, 1.25, 1.33, 1.4, 1.5, 1.6, 1.67, 1.75, 1.8, 2.0, 2.25, 2.5, 2.75, 3.0];
 const TRANSFORMS: &[&str] = &["normal", "90", "180", "270"];
 
 #[derive(Clone, Default, PartialEq)]
@@ -37,8 +41,18 @@ pub struct Out {
     pub scale: f64,
     pub transform: String,
     pub vrr_ok: bool,
-    /// 0 выкл, 1 всегда, 2 в играх (on-demand: только когда на экране окно с правилом VRR)
+    /// 0 выкл, 1 всегда, 2 в играх (on-demand: только когда на экране окно с правилом VRR;
+    /// у syndr — пока экран закрыт окном на весь экран)
     pub vrr: u8,
+    /// бит на канал (8 или 10); 0 — композитор не даёт выбрать (niri)
+    pub bits: u8,
+    /// масштаб по плотности пикселей (syndr); 0 — не знаем
+    pub suggest: f64,
+    /// под каким именем экран в [[outputs]] syndr (разъём или монитор)
+    pub entry: String,
+    /// syndr: формат кадра на самом деле (XRGB2101010 — 10 бит дошли до экрана) и VRR сейчас
+    pub format: String,
+    pub vrr_live: bool,
 }
 
 impl Out {
@@ -61,8 +75,12 @@ pub struct Disp {
     pub edited: bool,
     /// откуда начали тащить экран
     pub drag: Option<(i32, i32)>,
-    /// прежний outputs.kdl (None — его не было) и когда откатить
-    pub revert: Option<(Option<String>, Instant)>,
+    /// что вернуть и когда откатить
+    pub revert: Option<(Undo, Instant)>,
+    /// экраны, как их отдал композитор (под syndr применяются только отличия)
+    pub orig: Vec<Out>,
+    /// syndr отказался применить: его объяснение
+    pub err: String,
     pub reload_at: Option<Instant>,
     /// wl-mirror повторяет экран (проверяется при открытии страницы, не в каждом кадре)
     pub mirror: bool,
@@ -70,6 +88,13 @@ pub struct Disp {
     pub mirror_ok: bool,
     /// масштаб схемы и её начало (замирают, пока тащим)
     view: Cell<(f64, f64, f64)>,
+}
+
+/// откат «применить»: прежний outputs.kdl niri (None — его не было) или прежние ключи syndr
+#[derive(Clone, Debug, PartialEq)]
+pub enum Undo {
+    Niri(Option<String>),
+    Syndr(Vec<(String, Option<Value>)>),
 }
 
 fn path() -> std::path::PathBuf {
@@ -100,6 +125,9 @@ fn on_demand() -> Vec<String> {
 }
 
 pub fn load() -> Vec<Out> {
+    if crate::syndr::active() {
+        return load_syndr();
+    }
     let od = on_demand();
     let Some(r) = crate::niri::request(&Value::String("Outputs".into())) else { return vec![] };
     let Some(m) = r.pointer("/Ok/Outputs").and_then(|v| v.as_object()) else { return vec![] };
@@ -138,11 +166,83 @@ pub fn load() -> Vec<Out> {
                 transform: transform_of(lg.and_then(|l| l["transform"].as_str()).unwrap_or("normal")),
                 vrr_ok: o["vrr_supported"].as_bool().unwrap_or(false),
                 vrr: if od.contains(&s("name")) { 2 } else { o["vrr_enabled"].as_bool().unwrap_or(false) as u8 },
+                ..Default::default()
             }
         })
         .collect();
     outs.sort_by(|a, b| (a.x, a.y, &a.name).cmp(&(b.x, b.y, &b.name)));
     outs
+}
+
+/// экраны у syndr (`syndr msg outputs`)
+fn load_syndr() -> Vec<Out> {
+    let Ok(list) = crate::syndr::outputs() else { return vec![] };
+    let mut outs: Vec<Out> = list.iter().map(syndr_out).collect();
+    outs.sort_by(|a, b| (a.x, a.y, &a.name).cmp(&(b.x, b.y, &b.name)));
+    outs
+}
+
+pub fn syndr_out(o: &Value) -> Out {
+    let s = |k: &str| o[k].as_str().unwrap_or("").to_string();
+    let modes: Vec<Mode> = o["modes"].as_array().map(|a| a.iter().map(|m| Mode { w: m["width"].as_i64().unwrap_or(0) as i32, h: m["height"].as_i64().unwrap_or(0) as i32, mhz: m["refresh_mhz"].as_i64().unwrap_or(0) as i32, pref: m["preferred"].as_bool().unwrap_or(false) }).collect()).unwrap_or_default();
+    let cur = o["modes"].as_array().and_then(|a| a.iter().position(|m| m["current"].as_bool().unwrap_or(false)));
+    let name = s("name");
+    Out {
+        desc: format!("{} {}", s("make"), s("model")).trim().to_string(),
+        mm: (o["size_mm"][0].as_i64().unwrap_or(0), o["size_mm"][1].as_i64().unwrap_or(0)),
+        mode: cur.or_else(|| modes.iter().position(|m| m.pref)).unwrap_or(0),
+        modes,
+        on: true,
+        live: true,
+        x: o["position"][0].as_i64().unwrap_or(0) as i32,
+        y: o["position"][1].as_i64().unwrap_or(0) as i32,
+        scale: o["scale"].as_f64().unwrap_or(1.0),
+        transform: transform_of(o["transform"].as_str().unwrap_or("normal")),
+        vrr_ok: matches!(o["vrr_support"].as_str(), Some("supported" | "requires-modeset")),
+        vrr: match o["vrr_mode"].as_str() {
+            Some("on") => 1,
+            Some("fullscreen") => 2,
+            _ => 0,
+        },
+        bits: o["bit_depth"].as_u64().unwrap_or(8) as u8,
+        suggest: o["suggested_scale"].as_f64().unwrap_or(0.0),
+        format: o["scanout_format"].as_str().unwrap_or("").to_string(),
+        vrr_live: o["vrr_active"].as_bool().unwrap_or(false),
+        entry: o["config_entry"].as_str().filter(|e| !e.is_empty()).map(str::to_string).unwrap_or_else(|| name.clone()),
+        name,
+    }
+}
+
+/// правки syndr: только то, что изменилось; сдвинули хоть один экран — места всех, от 0,0
+pub fn syndr_changes(outs: &[Out], orig: &[Out]) -> Vec<(String, Option<Value>)> {
+    let mut v: Vec<(String, Option<Value>)> = vec![];
+    let moved = outs.iter().any(|o| orig.iter().find(|p| p.name == o.name).is_none_or(|p| (p.x, p.y) != (o.x, o.y)));
+    let mx = outs.iter().map(|o| o.x).min().unwrap_or(0);
+    let my = outs.iter().map(|o| o.y).min().unwrap_or(0);
+    for o in outs {
+        let key = |f: &str| format!("outputs.{}.{f}", o.entry);
+        let p = orig.iter().find(|p| p.name == o.name);
+        let (m, pm) = (o.cur(), p.map(|p| p.cur()));
+        if pm.as_ref() != Some(&m) {
+            v.push((key("mode"), Some(Value::from(format!("{}x{}@{}", m.w, m.h, (m.mhz + 500) / 1000)))));
+        }
+        if p.is_none_or(|p| (p.scale - o.scale).abs() > 0.001) {
+            v.push((key("scale"), Some(Value::from(o.scale))));
+        }
+        if p.is_none_or(|p| p.transform != o.transform) {
+            v.push((key("transform"), Some(Value::from(o.transform.clone()))));
+        }
+        if p.is_none_or(|p| p.vrr != o.vrr) {
+            v.push((key("vrr"), Some(Value::from(["off", "on", "fullscreen"][o.vrr.min(2) as usize]))));
+        }
+        if o.bits != 0 && p.is_none_or(|p| p.bits != o.bits) {
+            v.push((key("bit_depth"), Some(Value::from(o.bits))));
+        }
+        if moved {
+            v.push((key("position"), Some(serde_json::json!([o.x - mx, o.y - my]))));
+        }
+    }
+    v
 }
 
 /// kdl для niri: включённые сдвинуты так, чтобы схема начиналась в 0,0
@@ -203,11 +303,17 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let d = &st.disp;
     let mut y = crate::settings::title(ui, b.x, b.y, b.w, "экраны — тащи мышкой, чтобы расставить");
     if d.outs.is_empty() {
-        ui.text_in(PX, R::new(b.x, y, b.w, 20), "niri не ответил (NIRI_SOCKET?)", t.text_faint);
+        if crate::syndr::active() {
+            ui.text_in(PX, R::new(b.x, y, b.w, 20), &crate::tf!("syndr не ответил", "syndr did not answer", "o syndr não respondeu"), t.text_faint);
+        } else {
+            ui.text_in(PX, R::new(b.x, y, b.w, 20), "niri не ответил (NIRI_SOCKET?)", t.text_faint);
+        }
         return;
     }
+    // syndr экраны не выключает: режимов «только этот / только второй» у него нет
+    let syndr = d.outs.iter().any(|o| o.bits != 0);
     // режим экранов (как Super+P): только когда подключён второй экран
-    if let Some(now) = mode_now(&d.outs, d.mirror) {
+    if let Some(now) = mode_now(&d.outs, d.mirror).filter(|_| !syndr) {
         let modes = [(DMode::Pc, "только этот", "screen"), (DMode::Extend, "расширить", "grid"), (DMode::Second, "только второй", "full"), (DMode::Duplicate, "повторить", "window")];
         let bw = (b.w - 3 * 6) / 4;
         for (i, (m, label, icon)) in modes.into_iter().enumerate() {
@@ -252,21 +358,34 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     crate::settings::opt_btn(ui, R::new(b.x, y, half, 26), "разрешение", &format!("{}×{}", m.w, m.h), Act::Disp("res"));
     crate::settings::opt_btn(ui, R::new(b.x + half + 12, y, half, 26), "частота", &hz(m.mhz), Act::Disp("hz"));
     y += 32;
-    let crisp = (o.scale - o.scale.round()).abs() < 0.01;
-    crate::settings::opt_btn(ui, R::new(b.x, y, half, 26), "масштаб", &format!("{}{}", o.scale, if crisp { "" } else { " ~" }), Act::Disp("scale"));
+    // syndr рисует дробный масштаб чётко (логический размер целый): «~» только у niri
+    let crisp = syndr || (o.scale - o.scale.round()).abs() < 0.01;
+    crate::settings::opt_btn(ui, R::new(b.x, y, half, 26), "масштаб", &format!("{}{}", (o.scale * 1000.0).round() / 1000.0, if crisp { "" } else { " ~" }), Act::Disp("scale"));
     let tr = if o.transform == "normal" { "нет".to_string() } else { format!("{}°", o.transform.trim_start_matches("flipped-")) };
     crate::settings::opt_btn(ui, R::new(b.x + half + 12, y, half, 26), "поворот", &tr, Act::Disp("transform"));
     y += 34;
-    ui.toggle(R::new(b.x, y, half, 26), "включён", "", o.on, Act::Disp("on"));
+    if syndr {
+        let sug = if o.suggest > 0.0 && (o.suggest - o.scale).abs() > 0.001 { crate::tf!("по плотности: {}", "by density: {}", "pela densidade: {}", o.suggest) } else { String::new() };
+        if !sug.is_empty() {
+            ui.button(R::new(b.x, y, half, 26), &sug, "check", Tone::Plain, false, d.revert.is_none(), Act::Disp("suggest"));
+        }
+        let bits = crate::tf!("{} бит", "{}-bit", "{} bits", o.bits);
+        crate::settings::opt_btn(ui, R::new(b.x + half + 12, y, half, 26), "глубина цвета", &bits, Act::Disp("bits"));
+        y += 34;
+    } else {
+        ui.toggle(R::new(b.x, y, half, 26), "включён", "", o.on, Act::Disp("on"));
+    }
     // бар — сразу, без «применить»: это настройка шелла, а не niri (#8)
     // по экранам, что включены в niri сейчас (выключенный бар не держит)
     let live = live_names(&d.outs);
     let bar = crate::bar::shown_on(&st.set.bar_outputs, &live, &o.name);
+    // под syndr VRR встаёт в левую колонку: справа над ним уже глубина цвета
+    let vx = if syndr { b.x } else { b.x + half + 12 };
     if o.vrr_ok {
         let v = ["выкл", "всегда", "в играх"][o.vrr.min(2) as usize];
-        crate::settings::opt_btn(ui, R::new(b.x + half + 12, y, half, 26), "VRR", v, Act::Disp("vrr"));
+        crate::settings::opt_btn(ui, R::new(vx, y, half, 26), "VRR", v, Act::Disp("vrr"));
     } else {
-        ui.text_in(PX, R::new(b.x + half + 38, y + 2, half - 26, 20), "VRR не поддерживается", t.text_faint);
+        ui.text_in(PX, R::new(vx + 26, y + 2, half - 26, 20), "VRR не поддерживается", t.text_faint);
     }
     y += 30;
     if o.live && live.len() > 1 {
@@ -279,9 +398,24 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         ui.text_in(PX, R::new(b.x, y, b.w, 20), "похоже, это тот же монитор на втором кабеле — выключи один", t.ember);
         y += 22;
     }
-    ui.text_in(PX, R::new(b.x, y, b.w, 20), if crisp { "масштаб целый — пиксели чёткие" } else { "дробный масштаб размывает пиксельный шрифт" }, if crisp { t.text_faint } else { t.ember });
+    if syndr {
+        let (w, h) = o.size();
+        ui.text_in(PX, R::new(b.x, y, b.w, 20), &crate::tf!("рабочий стол {}×{} точек: программы рисуют сразу в этом масштабе", "desktop {}×{} points: apps draw straight at this scale", "área de trabalho {}×{} pontos: os apps desenham direto nesta escala", w, h), t.text_faint);
+        // что дошло до экрана на самом деле: 10 бит могли не пройти по кабелю, VRR включается по окну
+        if !o.format.is_empty() {
+            y += 22;
+            let live = if o.vrr_live { crate::tf!("кадр {} · VRR сейчас включён", "scanout {} · VRR on now", "saída {} · VRR ligado agora", o.format) } else { crate::tf!("кадр {} · VRR сейчас выключен", "scanout {} · VRR off now", "saída {} · VRR desligado agora", o.format) };
+            ui.text_in(PX, R::new(b.x, y, b.w, 20), &live, t.text_faint);
+        }
+    } else {
+        ui.text_in(PX, R::new(b.x, y, b.w, 20), if crisp { "масштаб целый — пиксели чёткие" } else { "дробный масштаб размывает пиксельный шрифт" }, if crisp { t.text_faint } else { t.ember });
+    }
     // применить / откат
     let by = b.bottom() - 28;
+    if !d.err.is_empty() {
+        let e = ui.f.elide(PX, &d.err, b.w);
+        ui.cv.text_in(ui.f, PX, R::new(b.x, by - 26, b.w, 20), &e, t.ember);
+    }
     if let Some((_, at)) = &d.revert {
         let left = at.saturating_duration_since(Instant::now()).as_secs();
         ui.text_in(PX, R::new(b.x, by, b.w - 260, 28), &crate::tf!("оставить? откат через {} с", "keep it? reverting in {} s", "manter? revertendo em {} s", left), t.ember);
@@ -328,6 +462,7 @@ impl App {
         self.st.disp.mirror_ok = has_mirror();
         if self.st.disp.revert.is_none() {
             self.st.disp.outs = load();
+            self.st.disp.orig = self.st.disp.outs.clone();
             self.st.disp.edited = false;
             self.st.disp.sel = self.st.disp.sel.min(self.st.disp.outs.len().saturating_sub(1));
         }
@@ -377,9 +512,12 @@ impl App {
                             o.mode = hs.get(j).map(|h| h.0).unwrap_or(o.mode);
                         }
                         "scale" => {
-                            let j = SCALES.iter().position(|s| (s - o.scale).abs() < 0.01).map(|j| (j + 1) % SCALES.len()).unwrap_or(0);
-                            o.scale = SCALES[j];
+                            let list = if o.bits != 0 { SCALES_FINE } else { SCALES };
+                            // следующий больше нынешнего (syndr мог чуть сдвинуть масштаб к чёткому)
+                            o.scale = list.iter().copied().find(|s| *s > o.scale + 0.01).unwrap_or(list[0]);
                         }
+                        "suggest" if o.suggest > 0.0 => o.scale = o.suggest,
+                        "bits" if o.bits != 0 => o.bits = if o.bits == 10 { 8 } else { 10 },
                         "transform" => {
                             let j = TRANSFORMS.iter().position(|s| *s == o.transform).map(|j| (j + 1) % TRANSFORMS.len()).unwrap_or(0);
                             o.transform = TRANSFORMS[j].into();
@@ -391,7 +529,7 @@ impl App {
                     }
                 }
                 match *op {
-                    "res" | "hz" | "scale" | "transform" | "vrr" | "on" => {
+                    "res" | "hz" | "scale" | "suggest" | "bits" | "transform" | "vrr" | "on" => {
                         d.edited = true;
                         self.disp_unoverlap();
                     }
@@ -486,12 +624,29 @@ impl App {
     }
 
     fn disp_apply(&mut self) {
+        if self.st.disp.outs.iter().any(|o| o.bits != 0) {
+            let changes = syndr_changes(&self.st.disp.outs, &self.st.disp.orig);
+            if changes.is_empty() {
+                self.st.disp.edited = false;
+                return;
+            }
+            self.st.disp.err.clear();
+            let keys: Vec<String> = changes.iter().map(|c| c.0.clone()).collect();
+            let undo = crate::syndr::undo_of(&keys);
+            if let Err(e) = crate::syndr::apply(&changes) {
+                self.st.disp.err = e;
+                return;
+            }
+            self.st.disp.edited = false;
+            self.st.disp.revert = Some((Undo::Syndr(undo), Instant::now() + Duration::from_secs(REVERT_S)));
+            return;
+        }
         let p = path();
         let prev = std::fs::read_to_string(&p).ok();
         let _ = crate::config::write_atomic(&p, &kdl(&self.st.disp.outs));
         crate::login::publish(&self.st.set);
         self.st.disp.edited = false;
-        self.st.disp.revert = Some((prev, Instant::now() + Duration::from_secs(REVERT_S)));
+        self.st.disp.revert = Some((Undo::Niri(prev), Instant::now() + Duration::from_secs(REVERT_S)));
     }
 
     fn disp_revert(&mut self) {
@@ -506,11 +661,16 @@ impl App {
         }
         let p = path();
         match prev {
-            Some(t) => {
+            Undo::Niri(Some(t)) => {
                 let _ = crate::config::write_atomic(&p, &t);
             }
-            None => {
+            Undo::Niri(None) => {
                 let _ = std::fs::remove_file(&p);
+            }
+            Undo::Syndr(keys) => {
+                if let Err(e) = crate::syndr::apply(&keys) {
+                    eprintln!("yarrod: screens: syndr refused the revert: {e}");
+                }
             }
         }
         crate::login::publish(&self.st.set);
@@ -537,9 +697,56 @@ impl App {
 pub fn mock() -> Vec<Out> {
     let m = |w, h, mhz, pref| Mode { w, h, mhz, pref };
     vec![
-        Out { name: "eDP-1".into(), desc: "Built-in 16\" QHD".into(), mm: (345, 215), modes: vec![m(2560, 1440, 165000, true), m(2560, 1440, 60000, false), m(1920, 1080, 144001, false)], mode: 0, on: true, live: true, x: 0, y: 0, scale: 1.0, transform: "normal".into(), vrr_ok: true, vrr: 2 },
-        Out { name: "HDMI-A-1".into(), desc: "Dell P2419H".into(), mm: (527, 296), modes: vec![m(1920, 1080, 60000, true)], mode: 0, on: true, live: true, x: 2560, y: 180, scale: 1.25, transform: "normal".into(), vrr_ok: false, vrr: 0 },
+        Out { name: "eDP-1".into(), desc: "Built-in 16\" QHD".into(), mm: (345, 215), modes: vec![m(2560, 1440, 165000, true), m(2560, 1440, 60000, false), m(1920, 1080, 144001, false)], mode: 0, on: true, live: true, x: 0, y: 0, scale: 1.0, transform: "normal".into(), vrr_ok: true, vrr: 2, ..Default::default() },
+        Out { name: "HDMI-A-1".into(), desc: "Dell P2419H".into(), mm: (527, 296), modes: vec![m(1920, 1080, 60000, true)], mode: 0, on: true, live: true, x: 2560, y: 180, scale: 1.25, transform: "normal".into(), vrr_ok: false, vrr: 0, ..Default::default() },
     ]
+}
+
+/// экран под syndr для `yarrod shot settings:screens-syndr`
+pub fn mock_syndr() -> Vec<Out> {
+    let o = serde_json::json!({"name": "HDMI-A-1", "make": "Samsung Electric Company", "model": "Odyssey G75F", "config_entry": "Odyssey G75F", "size_mm": [930, 390],
+        "modes": [{"width": 5120, "height": 2160, "refresh_mhz": 179960, "preferred": false, "current": true}, {"width": 5120, "height": 2160, "refresh_mhz": 60000, "preferred": true, "current": false}, {"width": 3840, "height": 2160, "refresh_mhz": 60000, "preferred": false, "current": false}],
+        "scale": 1.0, "suggested_scale": 1.25, "position": [0, 0], "transform": "normal", "vrr_support": "supported", "vrr_mode": "fullscreen", "bit_depth": 10, "scanout_format": "XRGB2101010", "vrr_active": false});
+    vec![syndr_out(&o)]
+}
+
+#[cfg(test)]
+mod syndr_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn g7() -> Value {
+        json!({"name": "HDMI-A-1", "make": "Samsung Electric Company", "model": "Odyssey G75F", "serial": "", "identities": [],
+            "config_entry": "Odyssey G75F", "size_mm": [930, 390], "ppi": 140.0,
+            "modes": [{"width": 5120, "height": 2160, "refresh_mhz": 179960, "preferred": false, "current": true}, {"width": 5120, "height": 2160, "refresh_mhz": 60000, "preferred": true, "current": false}],
+            "scale": 1.0, "suggested_scale": 1.25, "logical_size": [5120, 2160], "position": [0, 0], "transform": "normal",
+            "vrr_support": "supported", "vrr_mode": "fullscreen", "vrr_active": false, "bit_depth": 8, "scanout_format": "XRGB8888"})
+    }
+
+    #[test]
+    fn a_syndr_output_reads_whole() {
+        let o = syndr_out(&g7());
+        assert_eq!((o.entry.as_str(), o.mode, o.vrr, o.bits, o.suggest, o.vrr_ok), ("Odyssey G75F", 0, 2, 8, 1.25, true));
+        assert_eq!(syndr_out(&json!({"name": "DP-1", "config_entry": null})).entry, "DP-1", "no entry yet: the connector");
+    }
+
+    #[test]
+    fn only_what_changed_goes_to_syndr_under_the_entry_it_follows() {
+        let orig = vec![syndr_out(&g7())];
+        assert!(syndr_changes(&orig, &orig).is_empty());
+        let mut now = orig.clone();
+        now[0].scale = 1.25;
+        now[0].bits = 10;
+        now[0].mode = 1;
+        let ch = syndr_changes(&now, &orig);
+        let keys: Vec<&str> = ch.iter().map(|c| c.0.as_str()).collect();
+        assert_eq!(keys, ["outputs.Odyssey G75F.mode", "outputs.Odyssey G75F.scale", "outputs.Odyssey G75F.bit_depth"]);
+        assert_eq!(ch[0].1, Some(json!("5120x2160@60")));
+        // moved: every screen's place, from 0,0
+        let mut moved = orig.clone();
+        moved[0].x = 300;
+        assert_eq!(syndr_changes(&moved, &orig), vec![("outputs.Odyssey G75F.position".to_string(), Some(json!([0, 0])))]);
+    }
 }
 
 #[cfg(test)]
@@ -691,6 +898,11 @@ impl App {
             return;
         }
         let Some(m) = DMode::of(k) else { return };
+        // syndr не выключает экраны: режимы «только этот / второй» ему не к чему — страница экранов
+        if crate::syndr::active() {
+            self.open_settings_tab("screens");
+            return;
+        }
         if self.st.modal == Some(crate::app::Modal::Settings) {
             let outs = load();
             self.apply_mode(&outs, m);

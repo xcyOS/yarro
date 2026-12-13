@@ -1801,4 +1801,10 @@ const PT_BR: &[(&str, &str)] = &[
     ("the notch works on a top bar", "o entalhe funciona numa barra no topo"),
     ("drop-down opacity", "opacidade dos menus"),
     ("panels and dock like the bar", "painéis como a barra"),
+    ("compositor", "compositor"),
+    ("the syndr compositor: canvas, snapping, zoom, input, window decorations", "o compositor syndr: tela infinita, encaixe, zoom, entrada, decorações de janela"),
+    ("the syndr compositor: everything it does is set here", "o compositor syndr: tudo o que ele faz se ajusta aqui"),
+    ("syndr is not running: this page is for a syndr session", "o syndr não está rodando: esta página é para uma sessão syndr"),
+    ("brings back the value from config.toml or the default", "volta ao valor do config.toml ou ao padrão"),
+    ("color depth", "profundidade de cor"),
 ];

@@ -9,6 +9,7 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 
 ## Unreleased
 
+- **Settings for the syndr compositor:** under syndr a new **compositor** page (settings → devices) shows every option syndr documents, drawn from its own schema: toggles, numbers with steps and choices, grouped by section, applied at once and kept in syndr's `settings.toml` beside your `config.toml` (the arrow on a row brings back the config or default value). The **screens** page talks to syndr directly: finer fractional scales that stay crisp, a one-click scale from the monitor's pixel density, 8- or 10-bit color and VRR (always or only in fullscreen); one apply changes mode, scale and position together, with the usual 15 s to keep or revert.
 - **Everything opened from the bar looks like the bar:** drop-downs (network, sound, calendar and the rest), menus, tooltips, notifications, the volume pill, launcher, power menu and the dock take the bar's style, rounding, border, opacity, colours and font (switch and own opacity: settings → bar → look). With an untouched bar nothing changes.
 - **Notch colours:** its own panel style, text colour, accent and any widget colour as the fill.
 - **Hug bar redrawn:** one flat fill with smooth curved corners in the same colour, no separate bottom line.

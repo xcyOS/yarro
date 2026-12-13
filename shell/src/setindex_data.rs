@@ -205,6 +205,7 @@ pub const INDEX: &[Entry] = &[
     Entry { tab: "screens", label: "разрешение", kw: "resolution display monitor" },
     Entry { tab: "screens", label: "частота", kw: "refresh rate hz monitor" },
     Entry { tab: "screens", label: "масштаб", kw: "scale hidpi zoom monitor" },
+    Entry { tab: "screens", label: "глубина цвета", kw: "color colour depth 10-bit 10 bit bpc deep color hdr banding syndr" },
     Entry { tab: "screens", label: "поворот", kw: "rotation orientation monitor" },
     Entry { tab: "screens", label: "включён", kw: "" },
     Entry { tab: "screens", label: "VRR", kw: "vrr freesync gsync adaptive sync variable refresh" },

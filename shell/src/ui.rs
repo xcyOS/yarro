@@ -254,6 +254,9 @@ pub enum Act {
     Disp(&'static str),
     DispSel(usize),
     DispDrag(usize),
+    /// вкладка «композитор» (syntab.rs): строка схемы syndr и действие; раздел
+    Syn(u16, &'static str),
+    SynSec(u16),
     // клавиши (keys.rs)
     KeyCat(&'static str),
     KeyRec(String),

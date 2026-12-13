@@ -277,6 +277,7 @@ pub struct State {
     pub field_focus: Option<&'static str>,
     pub prof: crate::profile::Prof,
     pub disp: crate::displays::Disp,
+    pub syn: crate::syntab::SynPage,
     pub bar_ed: crate::settings::BarEd,
     pub sel_widget: u32,
     /// id раскладки, применённой последней (подсказка в настройках виджетов)
@@ -619,6 +620,7 @@ impl State {
             field_focus: None,
             prof: Default::default(),
             disp: Default::default(),
+            syn: Default::default(),
             bar_ed: Default::default(),
             sel_widget: 0,
             layout_note: None,

@@ -297,6 +297,8 @@ const TARGETS: &[&str] = &[
     "settings:windows",
     "settings:dock",
     "settings:screens",
+    "settings:screens-syndr",
+    "settings:syndr",
     "settings:bar-drag",
     "settings:keys",
     "settings:games",
@@ -852,6 +854,16 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             }
             if arg == "screens" {
                 st.disp.outs = crate::displays::mock();
+            }
+            // the same page under syndr: one 5K2K ultrawide, finer scales, color depth
+            if arg == "screens-syndr" {
+                st.stab = "screens";
+                st.disp.outs = crate::displays::mock_syndr();
+                st.disp.orig = st.disp.outs.clone();
+                st.disp.sel = 0;
+            }
+            if arg == "syndr" {
+                st.syn = crate::syntab::mock();
             }
             if arg == "updates-software" {
                 st.sys_upd.fam = Some((crate::sysupd::Family::Fedora, "Fedora Linux 45".to_string()));

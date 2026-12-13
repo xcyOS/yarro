@@ -53,6 +53,7 @@ plugins.rs FAST_SECS allow a limit, a protocol or a measurement constant, not a 
 popups.rs LYR_SHORT expose the height of the short lyrics view
 popups.rs LYR_TALL expose the height of the lyrics view
 setindex.rs FIRST allow internal layout of one screen (the pixel rhythm); moves with the density token when CU4 lands
+syntab.rs ROW allow internal layout of one screen (the pixel rhythm); moves with the density token when CU4 lands
 setindex.rs ROW allow internal layout of one screen (the pixel rhythm); moves with the density token when CU4 lands
 settings.rs HEAD_H allow internal layout of one screen (the pixel rhythm); moves with the density token when CU4 lands
 settings.rs ROW_H allow internal layout of one screen (the pixel rhythm); moves with the density token when CU4 lands

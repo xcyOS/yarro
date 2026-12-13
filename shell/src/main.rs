@@ -84,6 +84,8 @@ mod menu;
 mod msgs;
 mod net;
 mod niri;
+mod syndr;
+mod syntab;
 mod niricfg;
 mod notif;
 mod need;

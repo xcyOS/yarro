@@ -62,6 +62,7 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
         "устройства",
         &[
             tab("screens", "экраны", "screen", "экраны монитор разрешение частота масштаб vrr hz герц поворот display monitor resolution refresh scale rotation telas tela monitor resolução frequência escala rotação", crate::displays::tab), // i18n-ok
+            tab("syndr", "композитор", "gear", "композитор syndr канвас холст прилипание зум жесты трекпад фокус декорации эффекты фон xwayland явная синхронизация compositor canvas snap zoom gestures trackpad focus decorations effects background explicit sync wayland compositor canvas zoom gestos", crate::syntab::tab), // i18n-ok
             tab("comfort", "ночной свет", "moon", "комфорт кофе не засыпать бодрствование сон блокировка экран гаснет простой ночной свет тёплый не беспокоить рыбка характер comfort caffeine coffee keep awake sleep idle lock screen off night light warm do not disturb fish character personality conforto café não dormir inatividade luz noturna não perturbe", tab_comfort), // i18n-ok
             tab("power", "питание и сон", "power", "питание батарея кофе не засыпать бодрствование caffeine coffee keep awake café não dormir профиль производительность экономия предел заряда блокировка простой сон крышка подсветка клавиатуры экран гаснет power battery profile performance saver charge limit lock idle sleep lid keyboard backlight screen off energia bateria perfil", crate::settabs::tab_power), // i18n-ok
             tab("mouse", "указатель", "gauge", "мышь тачпад трекпад указатель курсор скорость чувствительность ускорение касание прокрутка natural scroll mouse touchpad trackpad pointer cursor speed sensitivity acceleration tap click scrolling mouse touchpad ponteiro velocidade", crate::mousetab::tab), // i18n-ok
@@ -114,6 +115,7 @@ pub fn desc(id: &str) -> &'static str {
         "widgets" => "виджеты на рабочем столе: добавить, переставить, настроить",
         "windows" => "как окна расставляются и выглядят: отступы, углы, заголовки",
         "screens" => "мониторы: разрешение, частота, масштаб, поворот",
+        "syndr" => "композитор syndr: холст, прилипание, зум, ввод, оформление окон",
         "comfort" => "ночной свет: тёплые цвета вечером, по солнцу или по часам",
         "region" => "язык, формат времени и даты, календарь",
         "notif" => "уведомления: где показываются, сколько, не беспокоить",
@@ -436,6 +438,9 @@ impl App {
             "login" => self.st.login_probe = crate::login::probe(),
             "diag" => self.st.diag = Some(crate::diagtab::collect()),
             "look" if self.st.sets.is_none() => self.sets_load(),
+            // also when the page is opened from outside (IPC `settings screens`, search, Super+P)
+            "screens" => self.disp_open(),
+            "syndr" => self.syn_open(),
             _ => {}
         }
     }

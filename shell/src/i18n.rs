@@ -1688,6 +1688,12 @@ const PAIRS: &[(&str, &str)] = &[
     ("выемка работает у бара сверху", "the notch works on a top bar"),
     ("прозрачность всплывающих", "drop-down opacity"),
     ("панели и док в стиле бара", "panels and dock like the bar"),
+    ("композитор", "compositor"),
+    ("композитор syndr: холст, прилипание, зум, ввод, оформление окон", "the syndr compositor: canvas, snapping, zoom, input, window decorations"),
+    ("композитор syndr: всё, что он умеет, меняется здесь", "the syndr compositor: everything it does is set here"),
+    ("syndr не запущен: эта страница для сеанса syndr", "syndr is not running: this page is for a syndr session"),
+    ("возвращает значение из config.toml или заводское", "brings back the value from config.toml or the default"),
+    ("глубина цвета", "color depth"),
 ];
 
 #[cfg(test)]

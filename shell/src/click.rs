@@ -387,6 +387,7 @@ impl App {
             Act::LockField => {}
             Act::Prof(p) => self.prof_set(p),
             Act::Disp(_) | Act::DispSel(_) | Act::DispDrag(_) => self.disp_click(&a),
+            Act::Syn(..) | Act::SynSec(_) => self.syn_click(&a),
             _ => {}
         }
         self.dirty_all();
