@@ -94,17 +94,19 @@ pub struct Here {
     pub shot: bool,
     pub agents: bool,
     pub greet: bool,
+    /// a syndr session: the «connect niri» step has nothing to connect (syndr takes the keys through its settings)
+    pub syndr: bool,
 }
 
 impl Here {
     pub fn probe() -> Here {
         let h = crate::proc::have;
-        Here { files: h("xcy-files"), view: h("xcy-view"), play: h("xcy-play"), shot: h("xcy-shot"), agents: h("yarro-agents"), greet: crate::login::installed() }
+        Here { files: h("xcy-files"), view: h("xcy-view"), play: h("xcy-play"), shot: h("xcy-shot"), agents: h("yarro-agents"), greet: crate::login::installed(), syndr: crate::syndr::active() }
     }
 
     /// всё стоит: снимки панелей (`shot`) одинаковы на любой машине
     pub fn all() -> Here {
-        Here { files: true, view: true, play: true, shot: true, agents: true, greet: true }
+        Here { files: true, view: true, play: true, shot: true, agents: true, greet: true, syndr: false }
     }
 
     /// вкладку настроек (или шаг) показывать: её модуль стоит
@@ -112,6 +114,7 @@ impl Here {
         match id {
             "shots" => self.shot,
             "login" => self.greet,
+            "niri" => !self.syndr,
             _ => true,
         }
     }
@@ -696,7 +699,7 @@ pub fn mock(st: &mut State, arg: &str) {
     st.niri_note = String::new();
     st.stab = ALL[steps[step]].id;
     st.sscroll = (0, st.stab);
-    st.mods_here = Here { files: true, view: false, play: false, shot: true, agents: true, greet: false };
+    st.mods_here = Here { files: true, view: false, play: false, shot: true, agents: true, greet: false, syndr: false };
     let more = (state == "more").then_some(0);
     st.welcome = Some(Welcome { step, seen: step, steps, mods, inst, pass: Field::default(), others, more, since: Instant::now().checked_sub(Duration::from_secs(9)).unwrap_or_else(Instant::now), ask: state == "leave", finished: false });
     if state == "more" {
@@ -705,4 +708,16 @@ pub fn mock(st: &mut State, arg: &str) {
             st.sscroll = (0, id);
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_syndr_session_skips_the_niri_step() {
+        let mut h = super::Here::all();
+        assert!(h.shows("niri"));
+        h.syndr = true;
+        assert!(!h.shows("niri") && h.shows("keys"));
+    }
+
 }

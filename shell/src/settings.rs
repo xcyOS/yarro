@@ -428,8 +428,7 @@ impl App {
             "updates" => {
                 // новая страница: что ждёт (yarro-updates) и, как раньше, выпуски самого yarro
                 let tx = self.tx.clone();
-                crate::updpage::start(&mut self.st, tx.clone(), false);
-                crate::sysupd::start(&mut self.st, tx, false);
+                crate::updpage::start(&mut self.st, tx, false);
             }
             "phone" => {
                 let tx = self.tx.clone();

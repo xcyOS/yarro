@@ -846,7 +846,7 @@ impl App {
 
 #[cfg(test)]
 mod pill_tests {
-    use super::{chamfer_spans, round_spans};
+    use super::round_spans;
 
     #[test]
     fn a_pill_is_round_at_the_ends_and_straight_between() {

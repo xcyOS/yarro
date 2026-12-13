@@ -151,8 +151,6 @@ pub struct LockSurf {
 }
 
 pub enum Msg {
-    /// итог проверки обновлений дистрибутива (sysupd.rs)
-    SysUpd(crate::sysupd::Found),
     /// ответ yarro-updates (updpage.rs): что ждёт обновления, или почему не вышло спросить
     Ups(Result<yarro_updates::model::UpdState, String>),
     /// what the health service found (health.rs): every five minutes and on request
@@ -305,8 +303,6 @@ pub struct State {
     pub tip: Option<crate::tips::Tip>,
     /// характер (personality.rs): лимиты реплик, последнее известное «от сети», «полная» уже сказана
     pub quip: crate::personality::Gate,
-    /// обновления самого дистрибутива (sysupd.rs)
-    pub sys_upd: crate::sysupd::Sys,
     /// the latest findings of the health service (the bar indicator and the diagnostics page read them)
     pub health: Vec<crate::health::Finding>,
     /// телефон через KDE Connect (phone.rs)
@@ -637,7 +633,6 @@ impl State {
             osd: None,
             tip: None,
             quip: Default::default(),
-            sys_upd: Default::default(),
             health: vec![],
             phone: Default::default(),
             upd_page: 0,
@@ -897,9 +892,15 @@ pub fn run() {
     // нити: niri, IPC, D-Bus (уведомления, трей), звук, музыка
     {
         let tx = tx.clone();
-        niri::spawn_stream(move |v| {
+        // under syndr the same events come from its state (syndrwin.rs): bar, dock and titles need no second path
+        let send = move |v| {
             let _ = tx.send(Msg::Niri(v));
-        });
+        };
+        if crate::syndr::active() {
+            crate::syndrwin::spawn_stream(send);
+        } else {
+            niri::spawn_stream(send);
+        }
     }
     crate::ipc::serve(tx.clone());
     crate::launcher_entry::spawn(tx.clone());

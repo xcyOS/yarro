@@ -464,10 +464,6 @@ impl App {
                 }
                 "upd_page_desktop" | "upd_page_software" => {
                     self.st.upd_page = if *k == "upd_page_software" { 1 } else { 0 };
-                    if self.st.upd_page == 1 {
-                        let tx = self.tx.clone();
-                        crate::sysupd::start(&mut self.st, tx, false);
-                    }
                     self.dirty(&SKind::Modal);
                 }
                 "ups_check" => {
@@ -535,20 +531,6 @@ impl App {
                     crate::phone::start(&mut self.st, tx);
                     self.dirty(&SKind::Modal);
                 }
-                "sysupd_check" => {
-                    let tx = self.tx.clone();
-                    crate::sysupd::start(&mut self.st, tx, true);
-                    self.dirty(&SKind::Modal);
-                }
-                "sysupd_run" => {
-                    if let Some(cmd) = self.st.sys_upd.fam.as_ref().and_then(|f| crate::sysupd::update_command(f.0)) {
-                        // окно не закрывается само: итог виден, Enter закрывает; sudo спросит пароль там
-                        let line = format!("{cmd}; printf '\\n[Enter]'; read _");
-                        App::spawn(&crate::launcher::in_term(vec!["sh".into(), "-c".into(), line]));
-                        // после обновления список устарел: следующая проверка — заново
-                        self.st.sys_upd.found = None;
-                    }
-                }
                 "diag_refresh" => self.st.diag = Some(crate::diagtab::collect()),
                 "diag_open_cfg" => App::spawn(&["xdg-open".to_string(), yarro_px::paths::yarro_dir().to_string_lossy().to_string()]),
                 "diag_open_state" => App::spawn(&["xdg-open".to_string(), yarro_px::paths::state_dir().to_string_lossy().to_string()]),
@@ -558,25 +540,6 @@ impl App {
                     let file = yarro_px::paths::home().join(format!("yarro-report-{:04}{:02}{:02}-{:02}{:02}.tar.gz", tm.year, tm.mon, tm.day, tm.hour, tm.min));
                     App::spawn(&[yarro_px::paths::self_exe().to_string_lossy().to_string(), "report".into(), "-o".into(), file.to_string_lossy().to_string()]);
                     self.toast_note("состояние", &crate::tf!("отчёт: {}", "report: {}", "relatório: {}", yarro_px::paths::pretty(&file)));
-                }
-                "sysupd_run_safe" => {
-                    // решает сам скрипт: что поставит, что отложит и почему; терминал остаётся открытым, пока читаешь итог
-                    let line = "yarro-fedora-update --when-safe; printf '\\n[Enter]'; read _".to_string();
-                    App::spawn(&crate::launcher::in_term(vec!["sh".into(), "-c".into(), line]));
-                    self.st.sys_upd.found = None;
-                }
-                "safe_timer" => {
-                    // таймер — юнит systemd пользователя; включает и выключает сам скрипт, шелл только смотрит, есть ли файл
-                    let arg = if crate::sysupd::safe_timer_on() { "off" } else { "on" };
-                    App::spawn(&["yarro-fedora-update".to_string(), "--timer".to_string(), arg.to_string()]);
-                    self.toast_note("обновления", if arg == "on" { "раз в день: ставится то, что безопасно" } else { "таймер выключен" });
-                    self.dirty(&SKind::Modal);
-                }
-                "sysupd_run_all" => {
-                    // всё, включая удержанное (ядро, драйверы, основа): человек уверен; терминал переспросит, снимок делается
-                    let line = "yarro-fedora-update --apply --include-held; printf '\\n[Enter]'; read _".to_string();
-                    App::spawn(&crate::launcher::in_term(vec!["sh".into(), "-c".into(), line]));
-                    self.st.sys_upd.found = None;
                 }
                 "prof_next" => self.prof_step(1),
                 "prof_battery" | "prof_ac" => {

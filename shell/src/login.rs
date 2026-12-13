@@ -407,7 +407,7 @@ fn status() -> i32 {
 }
 
 /// выложить вид сейчас (установщик — до первого входа; шелл делает это сам при каждой смене вида).
-/// Обои — под размер первого монитора niri
+/// Обои — под размер первого монитора (syndr или niri)
 fn sync() -> i32 {
     if !writable() {
         eprintln!("{}", crate::tf!("экран входа yarro не установлен: {} не открыта на запись", "the yarro login screen is not installed: {} is not writable", "a tela de login do yarro não está instalada: {} não é gravável", dir().display()));
@@ -415,11 +415,16 @@ fn sync() -> i32 {
     }
     let set = Settings::load();
     publish(&set);
-    let (w, h) = crate::niri::request(&serde_json::json!("Outputs"))
-        .and_then(|v| {
+    let niri_size = || {
+        crate::niri::request(&serde_json::json!("Outputs")).and_then(|v| {
             let o = v["Ok"]["Outputs"].as_object()?.values().find_map(|o| o["logical"].as_object().cloned())?;
             Some((o.get("width")?.as_i64()? as i32, o.get("height")?.as_i64()? as i32))
         })
+    };
+    // under syndr its own outputs (logical size: the mode divided by the scale), as the login screen will draw them
+    let syndr_size = || crate::syndr::outputs().ok()?.first().and_then(|o| Some((o["logical_size"][0].as_i64()? as i32, o["logical_size"][1].as_i64()? as i32)));
+    let (w, h) = if crate::syndr::active() { syndr_size() } else { None }
+        .or_else(niri_size)
         .unwrap_or((1920, 1080));
     let t = set.theme().apply();
     match wall_mode(&set) {

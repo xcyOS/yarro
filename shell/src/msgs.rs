@@ -210,12 +210,6 @@ impl App {
                 self.dirty(&SKind::Bar);
             }
             Msg::Ups(r) => self.on_ups(r),
-            Msg::SysUpd(f) => {
-                self.st.sys_upd.found = Some(f);
-                self.st.sys_upd.checking = false;
-                self.st.sys_upd.at = yarro_px::time::unix_now();
-                self.dirty(&SKind::Modal);
-            }
             Msg::Clip(lines) => {
                 self.st.launcher.clip_lines = lines;
                 self.st.launcher.refresh(&self.st.apps, &self.st.niri.wins);

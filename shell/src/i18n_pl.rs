@@ -1507,8 +1507,6 @@ const PL: &[(&str, &str)] = &[
     ("update the safe ones in a terminal", "zaktualizuj bezpieczne w terminalu"),
     ("update in a terminal", "zaktualizuj w terminalu"),
     ("held back for you: kernel, graphics, the base", "wstrzymane dla ciebie: jądro, grafika, baza systemu"),
-    ("install these yourself when you can reboot: yarro-fedora-update --held", "zainstaluj sam, gdy możesz zrestartować: yarro-fedora-update --held"),
-    ("yarro-fedora-update not found: counting every update the same", "brak yarro-fedora-update: liczę wszystkie jednakowo"),
     ("boot and kernel", "rozruch i jądro"),
     ("graphics drivers", "sterowniki grafiki"),
     ("the base of the system", "baza systemu"),

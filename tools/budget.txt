@@ -8,7 +8,8 @@
 # 2026-11-30: binary 14.07 MiB against 14.5 MiB (3 % headroom): limit raised to 15 MiB (6.6 %) for the settings search, phone tab, firmware row and graphics truth; rule recorded in docs/adr/0001-binary-size-budget.md: limit must leave at least 5 % headroom, reclaim (Q2b i18n data files) before the next big feature set.
 # 2026-12-09: 15412 KB (+52 KB: jpeg-decoder, so JPEGs decode at 1/2–1/8 size; the deck open went from 3.8 s to 0.2 s CPU). Limit 15488 leaves only 0.5 % headroom, below the 5 % rule of ADR 0001: the reclaim (Q2b, i18n data files) is due before any new feature lands.
 # 2026-12-09: translation tables as deflated blobs inflated per language (build.rs, i18n.rs; ADR 0001's Q2b): 15484 → 14269 KB. Limit back below the old one: 15104 (5.9 % headroom).
-size_yarrod 15104
+# 2026-12-13: 15110 KB after the syndr work (settings page drawn from syndr's schema, the syndr screens backend, the window/workspace bridge over syndr IPC, keys pushed to syndr); the dead Fedora updater went out with it. Limit 15872 (5 % headroom, ADR 0001). The next reclaim (ADR 0001 step 3b, on-demand modules) is due before another feature set.
+size_yarrod 15872
 size_yarro-agents 6656
 #
 # Fixture shells: a fresh yarrod in a nested niri (1280x720 window), throwaway home, tools/nested-session.sh.

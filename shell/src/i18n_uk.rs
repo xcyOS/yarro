@@ -1507,8 +1507,6 @@ const UK: &[(&str, &str)] = &[
     ("update the safe ones in a terminal", "оновити безпечні в терміналі"),
     ("update in a terminal", "оновити в терміналі"),
     ("held back for you: kernel, graphics, the base", "затримано для тебе: ядро, графіка, основа системи"),
-    ("install these yourself when you can reboot: yarro-fedora-update --held", "ставиш сам, коли можна перезавантажити: yarro-fedora-update --held"),
-    ("yarro-fedora-update not found: counting every update the same", "yarro-fedora-update не знайдено: усі оновлення однакові"),
     ("boot and kernel", "завантаження та ядро"),
     ("graphics drivers", "відеодрайвери"),
     ("the base of the system", "основа системи"),

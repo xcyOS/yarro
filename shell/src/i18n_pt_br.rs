@@ -1348,8 +1348,6 @@ const PT_BR: &[(&str, &str)] = &[
     ("update the safe ones in a terminal", "atualizar as seguras no terminal"),
     ("update in a terminal", "atualizar no terminal"),
     ("held back for you: kernel, graphics, the base", "retido para você: kernel, gráficos, a base"),
-    ("install these yourself when you can reboot: yarro-fedora-update --held", "instale você quando puder reiniciar: yarro-fedora-update --held"),
-    ("yarro-fedora-update not found: counting every update the same", "yarro-fedora-update não encontrado: contando todas iguais"),
     ("boot and kernel", "inicialização e kernel"),
     ("graphics drivers", "drivers gráficos"),
     ("the base of the system", "a base do sistema"),
