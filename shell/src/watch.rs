@@ -42,7 +42,11 @@ enum Dir {
 
 fn file_event(dir: &Dir, name: &str) -> bool {
     match dir {
-        Dir::Settings(f) => name == f || name == "templates",
+        // «имя\0» — шаблоны лежат не здесь (старый файл настроек прямо в ~/.config): папка «templates» тут чужая
+        Dir::Settings(f) => match f.strip_suffix('\0') {
+            Some(f) => name == f,
+            None => name == f || name == "templates",
+        },
         Dir::Templates => true,
         Dir::Runtime => name == RECORD,
     }
@@ -97,7 +101,9 @@ fn add_watch(fd: &OwnedFd, dir: &Path) -> Option<i32> {
 pub fn spawn(tx: Sender<Msg>) {
     let settings = crate::config::settings_path();
     let (Some(sdir), Some(sname)) = (settings.parent().map(Path::to_path_buf), settings.file_name().map(|n| n.to_string_lossy().into_owned())) else { return };
-    let templates = sdir.join("templates");
+    // свои шаблоны (restyle.rs); файл настроек — обычно рядом (~/.config/yarro), у старого имени — в ~/.config
+    let templates = crate::config::config_dir().join("yarro/templates");
+    let beside = templates.parent() == Some(sdir.as_path());
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     let route = netlink(libc::NETLINK_ROUTE, libc::SOCK_RAW, RTMGRP_IPV4_ROUTE | RTMGRP_IPV4_IFADDR);
     let power = netlink(libc::NETLINK_KOBJECT_UEVENT, libc::SOCK_DGRAM, 1);
@@ -109,7 +115,7 @@ pub fn spawn(tx: Sender<Msg>) {
         let mut dirs: Vec<(i32, Dir)> = vec![];
         if let Some(i) = &ino {
             let _ = std::fs::create_dir_all(&sdir);
-            dirs.extend(add_watch(i, &sdir).map(|w| (w, Dir::Settings(sname.clone()))));
+            dirs.extend(add_watch(i, &sdir).map(|w| (w, Dir::Settings(if beside { sname.clone() } else { format!("{sname}\0") }))));
             dirs.extend(add_watch(i, &templates).map(|w| (w, Dir::Templates)));
             dirs.extend(runtime.as_deref().and_then(|r| add_watch(i, r)).map(|w| (w, Dir::Runtime)));
         }
@@ -153,7 +159,7 @@ pub fn spawn(tx: Sender<Msg>) {
                                     got[0] = true;
                                 }
                                 // папку шаблонов создали после старта: следить и за ней
-                                if matches!(d, Dir::Settings(_)) && name == "templates" && !dirs.iter().any(|(_, d)| *d == Dir::Templates) {
+                                if beside && matches!(d, Dir::Settings(_)) && name == "templates" && !dirs.iter().any(|(_, d)| *d == Dir::Templates) {
                                     if let Some(w) = ino.as_ref().and_then(|i| add_watch(i, &templates)) {
                                         dirs.push((w, Dir::Templates));
                                     }
@@ -195,6 +201,8 @@ mod tests {
         assert!(!file_event(&s, "settings.json.tmp") && !file_event(&s, "palette.json"));
         assert!(file_event(&Dir::Runtime, RECORD) && !file_event(&Dir::Runtime, "pipewire-0.lock"));
         assert!(file_event(&Dir::Templates, "foot.ini"));
+        let old = Dir::Settings("yami-shell.json\0".into());
+        assert!(file_event(&old, "yami-shell.json") && !file_event(&old, "templates"), "~/.config/templates is not ours");
     }
 
     #[test]
