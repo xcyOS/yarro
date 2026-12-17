@@ -478,6 +478,17 @@ fn sh_quote(a: &str) -> String {
     }
 }
 
+/// the shell's socket as syndr's `send` names it: under $XDG_RUNTIME_DIR, like crate::ipc::path
+const SOCKET: &str = "yarrod.sock";
+
+/// a syndr older than 0.22.1.11 has no `send`: the same command through `yarrod msg`
+fn without_send(act: &str) -> String {
+    match act.strip_prefix(&format!("send {SOCKET} ")) {
+        Some(line) => format!("spawn yarrod msg {}", sh_quote(line)),
+        None => act.to_string(),
+    }
+}
+
 /// niri's action in a bind as syndr's: spawn stays spawn (spawn-sh is already a shell line), window actions take their
 /// canvas counterparts; workspaces, columns and the rest have none
 pub fn syndr_action(act: &str) -> Option<String> {
@@ -487,6 +498,13 @@ pub fn syndr_action(act: &str) -> Option<String> {
     }
     if let Some(args) = act.strip_prefix("spawn ") {
         let argv: Vec<String> = args.split('"').skip(1).step_by(2).map(String::from).collect();
+        // a shell command goes straight to the shell's socket: no sh and no `yarrod msg` process per press
+        let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+        if let ["yarrod", "msg", line @ ..] = words.as_slice() {
+            if !line.is_empty() {
+                return Some(format!("send {SOCKET} {}", line.join(" ")));
+            }
+        }
         return (!argv.is_empty()).then(|| format!("spawn {}", argv.iter().map(|a| sh_quote(a)).collect::<Vec<_>>().join(" ")));
     }
     let same = match act {
@@ -573,9 +591,16 @@ fn write_syndr(set: &crate::config::Settings) {
     if ch.is_empty() {
         return;
     }
-    match crate::syndr::apply(&ch) {
-        Ok(_) => {
-            let _ = crate::config::write_atomic(&rec, &serde_json::to_string(&now).unwrap_or_default());
+    let applied = crate::syndr::apply(&ch).map(|_| now.clone()).or_else(|e| {
+        let old: Vec<(String, String)> = now.iter().map(|(k, a)| (k.clone(), without_send(a))).collect();
+        if old == now {
+            return Err(e);
+        }
+        crate::syndr::apply(&syndr_changes(&before, &old)).map(|_| old)
+    });
+    match applied {
+        Ok(held) => {
+            let _ = crate::config::write_atomic(&rec, &serde_json::to_string(&held).unwrap_or_default());
         }
         Err(e) => eprintln!("yarrod: syndr did not take the keys: {e}"),
     }
@@ -979,15 +1004,18 @@ mod tests {
         assert_eq!(syndr_combo("XF86AudioRaiseVolume").as_deref(), Some("XF86AudioRaiseVolume"));
         assert_eq!(syndr_combo("Mod+WheelScrollDown"), None);
         assert_eq!(syndr_combo("Mod+T { spawn \"sh\"; }"), None);
-        assert_eq!(syndr_action(r#"spawn "yarrod" "msg" "launcher";"#).as_deref(), Some("spawn yarrod msg launcher"));
-        assert_eq!(syndr_action(r#"spawn "yarrod" "msg" "dock 1";"#).as_deref(), Some("spawn yarrod msg 'dock 1'"));
+        assert_eq!(syndr_action(r#"spawn "yarrod" "msg" "launcher";"#).as_deref(), Some("send yarrod.sock launcher"));
+        assert_eq!(syndr_action(r#"spawn "yarrod" "msg" "dock 1";"#).as_deref(), Some("send yarrod.sock dock 1"));
+        assert_eq!(super::without_send("send yarrod.sock dock 1"), "spawn yarrod msg 'dock 1'");
+        assert_eq!(super::without_send("close-window"), "close-window");
+        assert_eq!(syndr_action(r#"spawn-sh "yarrod msg media next || playerctl next";"#).as_deref(), Some("spawn yarrod msg media next || playerctl next"), "a fallback chain stays a shell line");
         assert_eq!(syndr_action(r#"spawn-sh "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-";"#).as_deref(), Some("spawn wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"));
         assert_eq!(syndr_action("close-window;").as_deref(), Some("close-window"));
         assert_eq!(syndr_action("maximize-column;").as_deref(), Some("fit-window"));
         assert_eq!(syndr_action("focus-workspace 3;"), None);
         let set = crate::config::Settings::default();
         let binds = super::syndr_binds(&set);
-        assert!(binds.contains(&("mod+Space".into(), "spawn yarrod msg launcher".into())), "{binds:?}");
+        assert!(binds.contains(&("mod+Space".into(), "send yarrod.sock launcher".into())), "{binds:?}");
         assert!(binds.iter().all(|(_, a)| !a.contains("workspace")), "no niri-only action reaches syndr");
         let c: Vec<_> = binds.iter().map(|(k, _)| k.to_lowercase()).collect();
         assert!(c.iter().enumerate().all(|(i, k)| !c[..i].contains(k)), "one action per combo");
