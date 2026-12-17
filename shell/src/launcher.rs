@@ -999,12 +999,38 @@ impl App {
 }
 
 pub fn term() -> String {
-    for t in ["kitty", "foot", "alacritty", "wezterm", "ghostty", "konsole", "xterm"] {
-        if std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(t).exists())).unwrap_or(false) {
+    let on_path = |t: &str| std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(t).exists())).unwrap_or(false);
+    term_of(std::env::var("TERMINAL").ok().as_deref(), on_path)
+}
+
+/// the terminal to run (pure over the PATH probe): the session's $TERMINAL first (xcyOS sets it from `xcy apps`, so
+/// the choice lives in one place), then the first installed, in xcyOS's order
+pub fn term_of(chosen: Option<&str>, on_path: impl Fn(&str) -> bool) -> String {
+    if let Some(t) = chosen.map(str::trim).filter(|t| !t.is_empty() && !t.contains(char::is_whitespace)) {
+        if on_path(t) || std::path::Path::new(t).is_absolute() {
+            return t.into();
+        }
+    }
+    for t in ["kitty", "ghostty", "foot", "alacritty", "wezterm", "konsole", "xterm"] {
+        if on_path(t) {
             return t.into();
         }
     }
     "xterm".into()
+}
+
+#[cfg(test)]
+mod term_tests {
+    #[test]
+    fn the_sessions_terminal_wins() {
+        let have = |t: &str| ["foot", "kitty", "ghostty"].contains(&t);
+        assert_eq!(super::term_of(Some("ghostty"), have), "ghostty");
+        assert_eq!(super::term_of(Some("foot"), have), "foot");
+        assert_eq!(super::term_of(Some("st"), have), "kitty", "not installed: the order");
+        assert_eq!(super::term_of(None, have), "kitty");
+        assert_eq!(super::term_of(Some(""), |t: &str| t == "ghostty"), "ghostty");
+        assert_eq!(super::term_of(None, |_: &str| false), "xterm");
+    }
 }
 
 
