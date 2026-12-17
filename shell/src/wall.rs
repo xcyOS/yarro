@@ -40,14 +40,26 @@ pub fn cover_rect(sw: u32, sh: u32, tw: u32, th: u32) -> (u32, u32, u32, u32) {
 /// в настройках нет своего выбора; пустая строка — по-прежнему «пиксельные из палитры»
 pub const DEFAULT_WALL: &str = "~/.local/share/yarro/wallpapers/yarro-reef.png";
 
+/// the packaged copy of the default wallpaper (xbps puts config/wallpapers here): a distro install has no home copy
+pub const SYSTEM_WALL: &str = "/usr/share/yarro/wallpapers/yarro-reef.png";
+
 /// своя картинка (с раскрытым ~) или None — пиксельные из палитры; обои по умолчанию, которых нет на диске, — тоже None
 pub fn own(s: &Settings) -> Option<PathBuf> {
+    own_with(s, |p| p.exists())
+}
+
+/// own() with the file check passed in (tests): the default wallpaper falls back to the packaged copy
+fn own_with(s: &Settings, exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let p = s.wallpaper.trim();
     if p.is_empty() {
         return None;
     }
     let path = yarro_px::paths::expand(p);
-    (p != DEFAULT_WALL || path.exists()).then_some(path)
+    if p != DEFAULT_WALL || exists(&path) {
+        return Some(path);
+    }
+    let system = PathBuf::from(SYSTEM_WALL);
+    exists(&system).then_some(system)
 }
 
 /// что рисовать: картинка, выбранная в skwd-wall (если он включён и что-то выбрал), иначе своя
@@ -130,7 +142,16 @@ impl Job {
 pub fn prepare(j: &Job) -> (Option<Img>, Option<u32>) {
     // свой JPEG — сразу не меньше экрана (4K-обои на экране 1080p декодируются вдвое меньшими: вчетверо дешевле)
     let scaled = if j.own { yarro_px::icons::jpeg_scaled(&j.path, (j.w / j.cell).max(1), (j.h / j.cell).max(1)).map(image::DynamicImage::ImageRgba8) } else { None };
-    let Some(src) = scaled.or_else(|| image::open(&j.path).ok()) else { return (None, None) };
+    let src = match scaled.map(Ok).unwrap_or_else(|| image::open(&j.path)) {
+        Ok(src) => src,
+        Err(e) => {
+            // a wallpaper that cannot be read used to fall back to the palette wall without a word
+            if j.own {
+                eprintln!("yarrod: wallpaper {} unreadable: {e}", j.path.display());
+            }
+            return (None, None);
+        }
+    };
     let bg = C(j.ramp[0]);
     if !j.own {
         // сгенерированные уже в палитре и в четверть экрана: только затемнение
@@ -873,6 +894,30 @@ mod tests {
 #[cfg(test)]
 mod cycle_tests {
     // spectra SPEC-000177: `% list.len()` on an empty table panicked
+    #[test]
+    fn the_default_wallpaper_falls_back_to_the_packaged_copy() {
+        use super::{own_with, Settings, DEFAULT_WALL, SYSTEM_WALL};
+        use std::path::{Path, PathBuf};
+        let mut s = Settings::default();
+        s.wallpaper = DEFAULT_WALL.into();
+        let home = yarro_px::paths::expand(DEFAULT_WALL);
+        assert_eq!(own_with(&s, |p| p == home), Some(home.clone()), "the home copy wins");
+        assert_eq!(own_with(&s, |p| p == Path::new(SYSTEM_WALL)), Some(PathBuf::from(SYSTEM_WALL)), "no home copy: the packaged one");
+        assert_eq!(own_with(&s, |_| false), None, "neither: the palette wall");
+        s.wallpaper = "/pics/a.png".into();
+        assert_eq!(own_with(&s, |_| false), Some(PathBuf::from("/pics/a.png")), "a chosen picture is kept as chosen");
+    }
+
+    #[test]
+    fn the_default_wallpaper_ships_in_the_tree() {
+        use super::{DEFAULT_WALL, SYSTEM_WALL};
+        use std::path::Path;
+        let name = Path::new(DEFAULT_WALL).file_name().unwrap();
+        let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/wallpapers").join(name);
+        assert!(tree.is_file(), "{} is missing: the package installs config/wallpapers", tree.display());
+        assert_eq!(Path::new(SYSTEM_WALL).file_name(), Some(name));
+    }
+
     #[test]
     fn an_empty_table_has_no_next() {
         assert_eq!(super::next_of(&[], "x"), "");
