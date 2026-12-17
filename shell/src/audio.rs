@@ -148,15 +148,35 @@ const REC: u8 = 16;
 
 /// индикатор микрофона (privacy.rs) в баре: тогда поток звука следит и за записями программ
 pub static WANT_REC: AtomicBool = AtomicBool::new(false);
+static WANT_STREAMS: AtomicBool = AtomicBool::new(false);
+/// нить звука ждёт событий здесь: от `pactl subscribe` и от шелла (открылся микшер)
+static POKE: OnceLock<mpsc::Sender<u8>> = OnceLock::new();
+/// `pactl subscribe` вышел: начать заново
+const GONE: u8 = 128;
+
+/// всплывашка звука открыта или закрыта (render.rs, на каждом проходе цикла); открылась — потоки программ переспрашиваются сразу
+pub fn streams_wanted(on: bool) {
+    if WANT_STREAMS.swap(on, Ordering::Relaxed) != on && on {
+        if let Some(p) = POKE.get() {
+            let _ = p.send(STREAM);
+        }
+    }
+}
 
 /// «Event 'change' on sink-input #12» → что переспросить; клиенты и модули шеллу не нужны, записи
 /// программ — только с индикатором микрофона: на остальное ни одного запуска pactl
 fn facility(l: &str) -> u8 {
+    facility_for(l, WANT_REC.load(Ordering::Relaxed), WANT_STREAMS.load(Ordering::Relaxed))
+}
+
+/// потоки программ видны только в микшере всплывашки звука: пока она закрыта, их события (каждый звук уведомления,
+/// каждая вкладка с видео) не запускают `pactl list sink-inputs`; открылась — переспросить сразу (streams_wanted)
+fn facility_for(l: &str, rec: bool, streams: bool) -> u8 {
     match l.split(" on ").nth(1).and_then(|r| r.split_whitespace().next()) {
-        Some("source-output") if WANT_REC.load(Ordering::Relaxed) => REC,
+        Some("source-output") if rec => REC,
         Some("sink") => SINK,
         Some("source") => SOURCE,
-        Some("sink-input") => STREAM,
+        Some("sink-input") if streams => STREAM,
         Some("server") | Some("card") => SERVER,
         _ => 0,
     }
@@ -284,6 +304,8 @@ pub fn spawn(tx: Sender<Msg>) {
             // пауза перед новым pactl: 2 с, а если он раз за разом сразу выходит (звукового сервера
             // нет) — вдвое дольше, до 30 с. Сервер, поднявшийся чуть позже шелла, подхватится быстро
             let mut wait = 2u64;
+            let (ltx, lrx) = mpsc::channel::<u8>();
+            let _ = POKE.set(ltx.clone());
             loop {
                 let t0 = std::time::Instant::now();
                 let mut last = query();
@@ -299,7 +321,7 @@ pub fn spawn(tx: Sender<Msg>) {
                     let _ = c.wait();
                     continue;
                 };
-                let (ltx, lrx) = mpsc::channel::<u8>();
+                let ltx = ltx.clone();
                 std::thread::spawn(move || {
                     let mut last_unknown: Option<std::time::Instant> = None;
                     for l in BufReader::new(out).lines() {
@@ -313,12 +335,18 @@ pub fn spawn(tx: Sender<Msg>) {
                             let _ = ltx.send(ALL);
                         }
                     }
+                    let _ = ltx.send(GONE);
                 });
                 while let Ok(mut what) = lrx.recv() {
+                    if what & GONE != 0 {
+                        break;
+                    }
                     // пачка событий → один запрос того, что в ней задето
                     std::thread::sleep(std::time::Duration::from_millis(40));
+                    let mut gone = false;
                     while let Ok(f) = lrx.try_recv() {
-                        what |= f;
+                        gone |= f & GONE != 0;
+                        what |= f & !GONE;
                     }
                     // записи программ: главная сама сравнит с прошлым (её могли спросить и мимо этой нити)
                     if what & REC != 0 {
@@ -332,6 +360,9 @@ pub fn spawn(tx: Sender<Msg>) {
                     if a != last {
                         last = a.clone();
                         let _ = tx2.send(Msg::Audio(a));
+                    }
+                    if gone {
+                        break;
                     }
                 }
                 let _ = c.kill();
@@ -482,10 +513,22 @@ fn viz_thread(tx: Sender<Msg>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn app_streams_are_asked_only_while_the_mixer_shows_them() {
+        use super::{facility_for, REC, SINK, STREAM};
+        let l = "Event 'change' on sink-input #12";
+        assert_eq!(facility_for(l, false, false), 0, "mixer closed: a stream change runs no pactl");
+        assert_eq!(facility_for(l, false, true), STREAM);
+        assert_eq!(facility_for("Event 'change' on sink #58", false, false), SINK, "the bar's volume is always followed");
+        assert_eq!(facility_for("Event 'new' on source-output #7", true, false), REC);
+        assert_eq!(facility_for("Event 'new' on source-output #7", false, false), 0);
+    }
+
     /// события pactl: английские разбираются, чужая локаль не молчит, а лишние строки не будят
     #[test]
     fn subscribe_lines_in_any_language() {
-        use super::{facility, unrecognised, ALL, SERVER, SINK, SOURCE, STREAM};
+        use super::{facility_for, unrecognised, ALL, SERVER, SINK, SOURCE, STREAM};
+        let facility = |l: &str| facility_for(l, false, true);
         assert_eq!(facility("Event 'change' on sink #58"), SINK);
         assert_eq!(facility("Event 'new' on source #3"), SOURCE);
         assert_eq!(facility("Event 'change' on sink-input #12"), STREAM);
