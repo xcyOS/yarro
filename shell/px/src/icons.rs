@@ -77,6 +77,14 @@ pub fn system_theme() -> String {
     got.filter(|t| have(t)).unwrap_or_else(|| if have("Adwaita") { "Adwaita".into() } else { "hicolor".into() })
 }
 
+/// сколько значков по пути к файлу помнить (см. Icons::remember)
+const PATH_CAP: usize = 64;
+
+/// ключ кеша — путь к файлу (сам путь, «\0путь» пиксельной копии, «\u{1}путь\u{1}время» значка трея), а не имя из темы
+fn by_path(k: &str) -> bool {
+    k.trim_start_matches('\0').starts_with('/') || k.starts_with('\u{1}')
+}
+
 impl Icons {
     pub fn new(theme: &str) -> Icons {
         let mut ic = Icons { dirs: vec![], found: HashMap::new(), imgs: HashMap::new(), ramp: [0xff000000, 0xff404040, 0xff808080, 0xffb0b0b0, 0xffe0e0e0], pixel: false, tint: false, pixeled: HashMap::new() };
@@ -180,20 +188,34 @@ impl Icons {
             return i.clone();
         }
         let img = self.find(name, size).and_then(|p| load_file(&p, size)).map(std::rc::Rc::new);
-        self.imgs.insert(key, img.clone());
+        self.remember(key, img.clone());
         img
+    }
+
+    /// значки по пути к файлу (уведомления браузеров, значки трея) часто лежат во временных файлах с новым именем на
+    /// каждое сообщение или счётчик: без предела кеш рос за сеанс на картинку за каждый такой файл. Значки темы
+    /// (по имени) не трогаем — их конечное число
+    fn remember(&mut self, key: (String, i32), img: Option<std::rc::Rc<Img>>) {
+        if by_path(&key.0) && self.imgs.keys().filter(|k| by_path(&k.0)).count() >= PATH_CAP {
+            self.imgs.retain(|k, _| !by_path(&k.0));
+            self.found.retain(|k, _| !by_path(&k.0));
+        }
+        self.imgs.insert(key, img);
     }
 
     /// значок из файла (IconThemePath у программ трея): кеш по пути и времени изменения, чтобы
     /// не читать и не декодировать его на каждой перерисовке бара
     pub fn file(&mut self, p: &Path, size: i32) -> Option<std::rc::Rc<Img>> {
         let at = std::fs::metadata(p).ok()?.modified().ok()?;
-        let key = (format!("\u{1}{}\u{1}{at:?}", p.display()), size);
+        let pre = format!("\u{1}{}\u{1}", p.display());
+        let key = (format!("{pre}{at:?}"), size);
         if let Some(i) = self.imgs.get(&key) {
             return i.clone();
         }
+        // тот же файл переписан (значок трея со счётчиком): прежние его версии больше не нужны
+        self.imgs.retain(|k, _| !(k.1 == size && k.0.starts_with(&pre)));
         let img = load_file(p, size).map(std::rc::Rc::new);
-        self.imgs.insert(key, img.clone());
+        self.remember(key, img.clone());
         img
     }
 
@@ -239,7 +261,7 @@ impl Icons {
         let (g, _) = grid(size);
         let src = (g * 4).clamp(64, 128);
         let img = self.app_path(name, src).and_then(|p| load_file(&p, src)).map(|r| std::rc::Rc::new(pixelate(&r, size, &self.ramp, self.tint))).or_else(|| self.generic(size));
-        self.imgs.insert(key, img.clone());
+        self.remember(key, img.clone());
         img
     }
 
@@ -255,7 +277,7 @@ impl Icons {
             return i.clone();
         }
         let img = self.app_path(name, size).and_then(|p| load_file(&p, size)).map(std::rc::Rc::new);
-        self.imgs.insert(key, img.clone());
+        self.remember(key, img.clone());
         img
     }
 
@@ -932,6 +954,41 @@ mod jpeg_tests {
         let png = d.join("x.png");
         image::RgbImage::new(10, 10).save(&png).unwrap();
         assert!(super::jpeg_scaled(&png, 5, 5).is_none(), "not a JPEG: the usual path");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    /// значки по пути (временные файлы браузеров и трея) не копятся без конца; значки темы по имени остаются
+    #[test]
+    fn icons_by_path_are_capped_and_a_rewritten_file_replaces_its_old_copy() {
+        let d = std::env::temp_dir().join(format!("yarro-icon-cache-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        let mut ic = Icons { dirs: vec![], found: HashMap::new(), imgs: HashMap::new(), ramp: [0; 5], pixel: false, tint: false, pixeled: HashMap::new() };
+        ic.imgs.insert(("firefox".into(), 24), None);
+        for i in 0..PATH_CAP * 3 {
+            let p = d.join(format!("note-{i}.png"));
+            std::fs::write(&p, b"x").unwrap();
+            ic.get(&p.to_string_lossy(), 24);
+        }
+        let paths = ic.imgs.keys().filter(|k| by_path(&k.0)).count();
+        assert!(paths <= PATH_CAP, "{paths} icons by path kept");
+        assert!(ic.found.len() <= PATH_CAP + 1);
+        assert!(ic.imgs.contains_key(&("firefox".to_string(), 24)), "theme icons stay");
+        // the same tray file rewritten: one entry, not one per version
+        let t = d.join("tray.png");
+        for i in 0..5u8 {
+            std::fs::write(&t, vec![b'x'; i as usize + 1]).unwrap();
+            let f = std::fs::File::options().write(true).open(&t).unwrap();
+            f.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000 + i as u64)).unwrap();
+            ic.file(&t, 24);
+        }
+        let pre = format!("\u{1}{}\u{1}", t.display());
+        assert_eq!(ic.imgs.keys().filter(|k| k.0.starts_with(&pre)).count(), 1);
+        assert!(by_path("\0/tmp/a.png") && !by_path("\0\0generic") && !by_path("firefox"));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

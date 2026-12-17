@@ -202,12 +202,12 @@ fn percent_free(path: &str) -> Option<u8> {
 /// reads the machine: nothing here changes anything
 pub fn probe() -> Probe {
     let mut p = Probe::default();
-    let gb = crate::gameboost::probe();
-    p.gpu = Some(crate::gpu::verdict(&gb.gpu, None));
-    p.asusctl = gb.asusctl;
+    // только видеокарта и asusctl: gameboost::probe читал бы ещё modules.dep (мегабайт) и проверял драйверы — раз в пять минут зря
+    p.gpu = Some(crate::gpu::verdict(&crate::gpu::scan(std::path::Path::new("/")), None));
+    p.asusctl = crate::doctor::which("asusctl");
     p.gpu_eco_ok = crate::config::Settings::load().game_gpu_eco_ok;
     for b in ["xcy-files", "xcy-view", "xcy-play", "xcy-shot", "yarro-agents", "xcy-login"] {
-        if let Some(v) = std::process::Command::new(b).arg("--version").output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().split_whitespace().last().unwrap_or("").to_string()) {
+        if let Some(v) = version_out(b, "--version").map(|o| o.split_whitespace().last().unwrap_or("").to_string()) {
             if !crate::cmd::same_release(&v, env!("CARGO_PKG_VERSION")) {
                 p.mismatched.push((b.to_string(), v));
             }
@@ -224,7 +224,7 @@ pub fn probe() -> Probe {
     }
     let home = yarro_px::paths::home();
     p.disk_free = [percent_free("/"), percent_free(&home.to_string_lossy())].into_iter().flatten().min();
-    p.battery_health = crate::sys::Sys::new().bat.and_then(|b| b.health);
+    p.battery_health = crate::sys::battery().and_then(|b| b.health);
     p.update_error = crate::update::last().map(|i| i.err).unwrap_or_default();
     p.shell_crashes = crashes_last_day().max(crate::crashlog::last_day());
     p.no_sound = std::process::Command::new("pactl").args(["list", "short", "sinks"]).env("LC_ALL", "C").output().map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim().is_empty()).unwrap_or(false);
@@ -239,8 +239,31 @@ pub fn probe() -> Probe {
     }
     p.safe_mode = crate::crashlog::safe() || crate::crashlog::safe_marker();
     p.broken_config = crate::cfgsnap::broken_files().first().map(|f| f.display().to_string());
-    p.plain_niri = plain_niri(niri, std::process::Command::new("niri").arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).as_deref());
+    p.plain_niri = plain_niri(niri, version_out("niri", "--version").as_deref());
     p
+}
+
+/// вывод `prog --version` (успешный): тот же файл программы — тот же ответ, без запуска. Проба здоровья раз в пять минут
+/// запускала семь программ ради версий, которые меняются только с обновлением
+fn version_out(prog: &str, arg: &str) -> Option<String> {
+    version_at(&yarro_px::paths::find_exe(prog)?, arg)
+}
+
+fn version_at(exe: &std::path::Path, arg: &str) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    type Seen = (Option<std::time::SystemTime>, u64);
+    static CACHE: Mutex<Option<HashMap<std::path::PathBuf, (Seen, Option<String>)>>> = Mutex::new(None);
+    let m = std::fs::metadata(exe).ok()?;
+    let key: Seen = (m.modified().ok(), m.len());
+    if let Some((k, out)) = CACHE.lock().ok()?.get_or_insert_with(HashMap::new).get(exe) {
+        if *k == key {
+            return out.clone();
+        }
+    }
+    let out = std::process::Command::new(exe).arg(arg).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    CACHE.lock().ok()?.get_or_insert_with(HashMap::new).insert(exe.to_path_buf(), (key, out.clone()));
+    out
 }
 
 /// is any real network interface up? (loopback, containers and virtual bridges do not count)
@@ -315,6 +338,26 @@ pub fn cli(args: &[&str]) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    /// версия программы спрашивается один раз на файл: тот же файл — ответ из памяти, обновлённый — спросить снова
+    #[test]
+    fn a_version_is_asked_once_per_binary() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("yarro-health-ver-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        let (exe, runs) = (d.join("prog"), d.join("runs"));
+        let script = |v: &str| format!("#!/bin/sh\necho x >> '{}'\necho prog {v}\n", runs.display());
+        std::fs::write(&exe, script("1.0")).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let count = || std::fs::read_to_string(&runs).map(|t| t.lines().count()).unwrap_or(0);
+        assert_eq!(super::version_at(&exe, "--version").as_deref(), Some("prog 1.0\n"));
+        assert_eq!(super::version_at(&exe, "--version").as_deref(), Some("prog 1.0\n"));
+        assert_eq!(count(), 1, "the second probe ran nothing");
+        std::fs::write(&exe, script("1.10")).unwrap();
+        assert_eq!(super::version_at(&exe, "--version").as_deref(), Some("prog 1.10\n"), "an updated binary is asked again");
+        assert_eq!(count(), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     use super::*;
 
     // a syndr session has no niri at all: «niri is not the yarro build» there was noise on every xcyOS desktop

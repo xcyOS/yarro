@@ -346,12 +346,30 @@ fn has_file(d: &Path, prefix: &str) -> bool {
     rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with(prefix) || (e.file_type().is_ok_and(|t| t.is_dir()) && has_file(&e.path(), prefix)))
 }
 
+/// the compositor named in the fastfetch header (pure): the first real xcyOS install said "niri" under syndr
+fn fetch_wm(syndr: bool) -> &'static str {
+    if syndr { "syndr" } else { "niri" }
+}
+
 /// Monocraft, если он есть (кэш fontconfig сразу после установки бывает ещё старым — смотрим и сами
-/// файлы), иначе Terminess из комплекта
+/// файлы), иначе Terminess из комплекта, а без него — системный monospace: kitty с несуществующим семейством
+/// молча берёт что попало (так было на первой настоящей установке xcyOS)
 fn mono_font(cx: &Cx) -> String {
-    let listed = std::process::Command::new("fc-list").args(["-q", "Monocraft"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+    let listed = |fam: &str| std::process::Command::new("fc-list").args(["-q", fam]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
     let dirs = [cx.home.join(".local/share/fonts"), cx.home.join(".fonts"), PathBuf::from("/usr/share/fonts"), PathBuf::from("/usr/local/share/fonts")];
-    if listed || dirs.iter().any(|d| has_file(d, "Monocraft")) { "Monocraft".into() } else { "Terminess Nerd Font Mono".into() }
+    let has = |fam: &str, file: &str| listed(fam) || dirs.iter().any(|d| has_file(d, file));
+    mono_choice(has("Monocraft", "Monocraft"), has("Terminess Nerd Font Mono", "TerminessNerdFontMono")).into()
+}
+
+/// (pure) Monocraft > Terminess > monospace
+fn mono_choice(monocraft: bool, terminess: bool) -> &'static str {
+    if monocraft {
+        "Monocraft"
+    } else if terminess {
+        "Terminess Nerd Font Mono"
+    } else {
+        "monospace"
+    }
 }
 
 /// (семейство, pt): fontUi из настроек — "" Tiny5 по сетке, "sans" системный, иначе своё
@@ -881,7 +899,7 @@ pub fn fastfetch(cx: &Cx, p: &P) -> Res {
     };
     let fmt = |v: &str| vec![("format", s(v))];
     let custom = |v: String| J::O(vec![("type", s("custom")), ("format", J::S(v))]);
-    let mut mods = vec![custom(format!("{}YARRO {}// {}niri", esc(a), esc(f), esc(p.g("textDim")))), custom(line.clone())];
+    let mut mods = vec![custom(format!("{}YARRO {}// {}{}", esc(a), esc(f), esc(p.g("textDim")), fetch_wm(crate::syndr::active()))), custom(line.clone())];
     mods.push(module("title", "host", fmt("{user-name}@{host-name}")));
     mods.push(module("os", "os", fmt(if full { "{pretty-name} {arch}" } else { "{pretty-name}" })));
     if full {
@@ -1032,6 +1050,16 @@ pub fn icons(cx: &Cx, _p: &P) -> Res {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_terminal_font_is_one_that_exists_and_the_fetch_names_its_compositor() {
+        assert_eq!(super::mono_choice(true, true), "Monocraft");
+        assert_eq!(super::mono_choice(false, true), "Terminess Nerd Font Mono");
+        assert_eq!(super::mono_choice(false, false), "monospace");
+        assert_eq!(super::fetch_wm(true), "syndr");
+        assert_eq!(super::fetch_wm(false), "niri");
+    }
+
     use super::*;
 
     #[test]

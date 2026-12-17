@@ -9,6 +9,7 @@ impl App {
     // ── сообщения нитей ─────────────────────────────────────────────────────
     pub(crate) fn on_msg(&mut self, m: Msg) {
         match m {
+            Msg::Watch(w) => self.on_watch(w),
             Msg::Niri(v) => {
                 let layout_only = v.get("WindowLayoutsChanged").is_some();
                 let had_windows = !self.st.niri.wins.is_empty();

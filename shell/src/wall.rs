@@ -448,7 +448,7 @@ fn hsv(h: f32, s: f32, v: f32) -> u32 {
 }
 
 /// длинная сторона копии обоев, что остаётся в памяти (wall_park)
-const PARK: i32 = 640;
+pub(crate) const PARK: i32 = 640;
 
 /// уменьшение в целое число раз средним по квадрату k×k
 fn shrink(img: &Img, max: i32) -> Img {

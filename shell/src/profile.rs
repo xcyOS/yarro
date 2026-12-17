@@ -76,6 +76,38 @@ pub fn refresh(set: Option<String>, tx: Sender<Msg>) {
     });
 }
 
+static WATCHING: AtomicBool = AtomicBool::new(false);
+
+/// демон сам скажет о смене профиля (PropertiesChanged): опрос из тика — лишь страховка
+pub fn watching() -> bool {
+    WATCHING.load(Ordering::Relaxed)
+}
+
+/// правило для сигнала PropertiesChanged демона по его имени и пути
+fn changed_rule(name: &'static str, path: &'static str) -> Option<zbus::MatchRule<'static>> {
+    let b = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).sender(name).ok()?;
+    let b = b.path(path).ok()?.interface("org.freedesktop.DBus.Properties").ok()?.member("PropertiesChanged").ok()?;
+    Some(b.build())
+}
+
+/// нить: ждёт сигналов демона и перечитывает профиль, когда его сменили снаружи (powerprofilesctl, другой апплет,
+/// перегрев); раньше тик спрашивал раз в 15 с — нить, два прокси и четыре вызова шины каждый раз
+pub fn spawn_watch(tx: Sender<Msg>) {
+    let _ = std::thread::Builder::new().name("profiles".into()).spawn(move || {
+        let Some(c) = crate::net::system() else { return };
+        let Some((name, path, _)) = BUS.iter().find(|(n, p, i)| Proxy::new(&c, *n, *p, *i).is_ok_and(|x| x.get_property::<String>("ActiveProfile").is_ok())) else { return };
+        let Some(rule) = changed_rule(name, path) else { return };
+        let Ok(it) = zbus::blocking::MessageIterator::for_match_rule(rule, &c, Some(16)) else { return };
+        WATCHING.store(true, Ordering::Relaxed);
+        for m in it {
+            if m.is_ok() {
+                let _ = tx.send(Msg::Prof(query()));
+            }
+        }
+        WATCHING.store(false, Ordering::Relaxed);
+    });
+}
+
 /// the active power profile is power-saver (kept here so `Settings::anim` can ask without a handle on the state)
 static SAVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -143,6 +175,15 @@ mod tests {
 
     fn prof(active: &str) -> Prof {
         Prof { present: true, active: active.into(), list: vec!["power-saver".into(), "balanced".into(), "performance".into()], degraded: String::new() }
+    }
+
+    #[test]
+    fn both_daemon_names_make_a_signal_rule() {
+        for (name, path, _) in BUS {
+            let r = changed_rule(name, path).expect("a valid rule");
+            let t = r.to_string();
+            assert!(t.contains("member='PropertiesChanged'") && t.contains(&format!("path='{path}'")) && t.contains(&format!("sender='{name}'")), "{t}");
+        }
     }
 
     #[test]

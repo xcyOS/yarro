@@ -75,6 +75,11 @@ fn niri_win(w: &Value, ws: Option<u64>, focused: Option<u64>) -> Value {
     })
 }
 
+fn only_layout_differs(a: &Value, b: &Value) -> bool {
+    let (Some(a), Some(b)) = (a.as_object(), b.as_object()) else { return false };
+    a.len() == b.len() && a.iter().all(|(k, v)| k == "layout" || b.get(k) == Some(v))
+}
+
 /// syndr's State → niri events, only what changed since `seen` (pure: `now` is the time to stamp a new focus with)
 pub fn translate(seen: &mut Seen, state: &Value, now: f64) -> Vec<Value> {
     let mut ev = vec![];
@@ -111,10 +116,18 @@ pub fn translate(seen: &mut Seen, state: &Value, now: f64) -> Vec<Value> {
         for id in seen.wins.keys().filter(|id| !now_wins.contains_key(id)) {
             ev.push(json!({"WindowClosed": {"id": id}}));
         }
+        // only the size moved (a resize drag, a window growing): niri's WindowLayoutsChanged, which the shell takes
+        // as layout only, not a whole changed window, after which it rebuilt the dock and repainted bar and dock every frame
+        let mut layouts = vec![];
         for (id, w) in &now_wins {
-            if seen.wins.get(id) != Some(w) {
-                ev.push(json!({"WindowOpenedOrChanged": {"window": w}}));
+            match seen.wins.get(id) {
+                Some(old) if old == w => {}
+                Some(old) if only_layout_differs(old, w) => layouts.push(json!([id, w["layout"]])),
+                _ => ev.push(json!({"WindowOpenedOrChanged": {"window": w}})),
             }
+        }
+        if !layouts.is_empty() {
+            ev.push(json!({"WindowLayoutsChanged": {"changes": layouts}}));
         }
         if focused != seen.focused {
             ev.push(json!({"WindowFocusChanged": {"id": focused}}));
@@ -223,6 +236,24 @@ mod tests {
         for e in evs {
             n.handle(e);
         }
+    }
+
+    #[test]
+    fn a_resize_is_a_layout_change_not_a_changed_window() {
+        let mut seen = Seen::default();
+        let mut n = Niri::default();
+        feed(&mut n, translate(&mut seen, &state(json!([win(1, 0.0, true)]), "DP-1"), 10.0));
+        let mut w = win(1, 0.0, true);
+        w["size"] = json!([640, 480]);
+        let ev = translate(&mut seen, &state(json!([w.clone()]), "DP-1"), 11.0);
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert!(ev[0].get("WindowLayoutsChanged").is_some(), "{ev:?}");
+        feed(&mut n, ev);
+        assert_eq!(n.win(1).map(|w| w.layout.size), Some((640.0, 480.0)), "the shell still learns the new size");
+        // a new title is a changed window
+        w["title"] = json!("other");
+        let ev = translate(&mut seen, &state(json!([w]), "DP-1"), 12.0);
+        assert!(ev.iter().any(|e| e.get("WindowOpenedOrChanged").is_some()), "{ev:?}");
     }
 
     #[test]

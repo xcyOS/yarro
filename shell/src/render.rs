@@ -37,6 +37,7 @@ impl App {
             }
         }
         self.save_settings_if_changed();
+        crate::audio::streams_wanted(self.st.popup_is("sound"));
         self.a11y_sync();
         let _ = self.conn.flush();
     }
