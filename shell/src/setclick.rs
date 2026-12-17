@@ -139,6 +139,7 @@ impl App {
                         self.sync_titles();
                     }
                     "wall_kanji" => s.wall_kanji = !s.wall_kanji,
+                    "wall_dots" => s.wall_dots = !s.wall_dots,
                     "theme_gtk4" => {
                         s.theme_gtk4 = !s.theme_gtk4;
                         self.theme_rerun();

@@ -79,6 +79,63 @@ fn accent_from_image(s: &Settings) -> bool {
     s.wall_accent && !(s.wall_skwd && s.wall_skwd_colors)
 }
 
+/// Under syndr the compositor draws the wallpaper (one GPU-cached image, no full-screen surface of ours): yarro bakes
+/// its effects once into a file and hands syndr the path through its settings.
+pub fn syndr_draws() -> bool {
+    crate::syndr::active()
+}
+
+/// the baked file for one wallpaper key: a new name per key, so syndr sees a new path and reloads it
+pub fn syndr_file(dir: &Path, key: &str) -> PathBuf {
+    dir.join(format!("syndr-wall-{:016x}.png", yarro_px::fnv(yarro_px::FNV0, key.as_bytes())))
+}
+
+/// syndr's [background] settings for a baked file (None: nothing to draw but the dots) (pure)
+pub fn syndr_changes(file: Option<&Path>, dots: bool) -> Vec<(String, Option<serde_json::Value>)> {
+    let mut c = match file {
+        Some(f) => vec![
+            ("background.type".to_string(), Some(serde_json::json!("wallpaper"))),
+            ("background.path".to_string(), Some(serde_json::json!(f.to_string_lossy()))),
+        ],
+        None => vec![("background.type".to_string(), Some(serde_json::json!("none")))],
+    };
+    c.push(("background.dots".to_string(), Some(serde_json::json!(dots))));
+    c
+}
+
+/// write the baked picture (cells grown back to screen size without smoothing, so the pixel look survives syndr's
+/// scaling), drop older bakes, and tell syndr. Runs in the wallpaper thread
+fn hand_to_syndr(img: Option<&Img>, key: &str, w: u32, h: u32, dots: bool) {
+    let dir = config::state_dir();
+    let file = img.and_then(|img| {
+        let rgb: Vec<u8> = img.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+        let mut buf = image::RgbImage::from_raw(img.w as u32, img.h as u32, rgb)?;
+        if (img.w as u32, img.h as u32) != (w, h) && img.w as u32 <= w {
+            buf = image::imageops::resize(&buf, w, h, image::imageops::FilterType::Nearest);
+        }
+        let dst = syndr_file(&dir, key);
+        let tmp = dst.with_extension("png.tmp");
+        if buf.save_with_format(&tmp, image::ImageFormat::Png).is_err() || std::fs::rename(&tmp, &dst).is_err() {
+            eprintln!("yarrod: wallpaper for syndr not written to {}", dst.display());
+            let _ = std::fs::remove_file(&tmp);
+            return None;
+        }
+        Some(dst)
+    });
+    if let Err(e) = crate::syndr::apply(&syndr_changes(file.as_deref(), dots)) {
+        eprintln!("yarrod: syndr did not take the wallpaper: {e}");
+        return;
+    }
+    // the bakes syndr no longer shows
+    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        let ours = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("syndr-wall-") && n.ends_with(".png"));
+        if ours && Some(&p) != file.as_ref() {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
 pub fn generated() -> PathBuf {
     config::state_dir().join("wallpaper.png")
 }
@@ -576,6 +633,10 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     ui.toggle(R::new(lx, y, half, 40), "палитра из обоев", ph, s.wall_accent, Act::SWall("accent"));
     ui.toggle(R::new(rx2, y, half, 40), "знак yarro на обоях", "в правом нижнем углу", s.wall_kanji, Act::SBool("wall_kanji"));
     y += 46;
+    if syndr_draws() {
+        ui.toggle(R::new(lx, y, half, 40), "точки syndr", "сетка точек поверх обоев", s.wall_dots, Act::SBool("wall_dots"));
+        y += 46;
+    }
     if has_skwd {
         // кто рисует: skwd-paper (видео, сцены, переходы) или шелл (картинка в клетках и тонах)
         let hint = if !s.wall_skwd {
@@ -610,7 +671,9 @@ impl App {
         let key = job.key();
         // и обои экрана входа: сменили их вид — пересчитать, даже если стол прежний
         let lmode = crate::login::wall_mode(&self.st.set);
-        let full = format!("{key}|{lmode}|{}", self.st.set.greet_wall_file);
+        let syndr = syndr_draws();
+        let dots = self.st.set.wall_dots;
+        let full = format!("{key}|{lmode}|{}|{syndr}|{dots}", self.st.set.greet_wall_file);
         if full == self.wall_key {
             return;
         }
@@ -624,6 +687,9 @@ impl App {
         };
         std::thread::spawn(move || {
             let (img, accent) = prepare(&job);
+            if syndr {
+                hand_to_syndr(img.as_ref(), &key, job.w, job.h, dots);
+            }
             // экрану входа — та же картинка (или своя: greetWall); PNG пишется уже после отправки
             // картинки шеллу
             let login = if lmode == "desktop" && crate::login::wanted(&key) { img.clone() } else { None };
@@ -894,6 +960,21 @@ mod tests {
 #[cfg(test)]
 mod cycle_tests {
     // spectra SPEC-000177: `% list.len()` on an empty table panicked
+    #[test]
+    fn syndr_gets_the_baked_file_and_the_dots() {
+        use super::{syndr_changes, syndr_file};
+        use std::path::Path;
+        let c = syndr_changes(Some(Path::new("/s/syndr-wall-1.png")), true);
+        assert_eq!(c[0], ("background.type".into(), Some(serde_json::json!("wallpaper"))));
+        assert_eq!(c[1].1, Some(serde_json::json!("/s/syndr-wall-1.png")));
+        assert_eq!(c[2], ("background.dots".into(), Some(serde_json::json!(true))));
+        let none = syndr_changes(None, false);
+        assert_eq!(none[0].1, Some(serde_json::json!("none")), "no picture: no syndr dot-grid canvas either");
+        let d = Path::new("/s");
+        assert_ne!(syndr_file(d, "a"), syndr_file(d, "b"), "a new key is a new path, which syndr reloads");
+        assert_eq!(syndr_file(d, "a"), syndr_file(d, "a"));
+    }
+
     #[test]
     fn the_default_wallpaper_falls_back_to_the_packaged_copy() {
         use super::{own_with, Settings, DEFAULT_WALL, SYSTEM_WALL};

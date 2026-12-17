@@ -1191,12 +1191,18 @@ impl App {
             self.destroy(id);
         }
         // обои на этом мониторе рисует skwd-paper — свои убрать
-        let skwd: Vec<u32> = self.surfs.iter().filter(|(_, s)| s.kind == SKind::Wall && self.skwd_draws(&s.output)).map(|(i, _)| *i).collect();
+        // обои рисует syndr (wall::syndr_draws) или skwd-paper — своя поверхность не нужна
+        let syndr_wall = crate::wall::syndr_draws();
+        let skwd: Vec<u32> = self.surfs.iter().filter(|(_, s)| s.kind == SKind::Wall && (syndr_wall || self.skwd_draws(&s.output))).map(|(i, _)| *i).collect();
         for id in skwd {
             self.destroy(id);
         }
         for n in names {
-            if self.find_on(&SKind::Wall, &n).is_none() && !self.skwd_draws(&n) {
+            if syndr_wall && self.surfs.values().all(|s| s.kind != SKind::Wall) {
+                // the surface would have called sync_wall: the bake for syndr still needs it
+                self.sync_wall();
+            }
+            if !syndr_wall && self.find_on(&SKind::Wall, &n).is_none() && !self.skwd_draws(&n) {
                 let id = self.mk(SKind::Wall, &n, Layer::Background, "yarro-wall", Anchor::all(), (0, 0), (0, 0, 0, 0), -1, KeyboardInteractivity::None);
                 // мышь сквозь обои: щёлкать на них нечего, а вход и выход курсора перерисовывали
                 // бы всю картинку
