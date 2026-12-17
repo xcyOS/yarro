@@ -167,6 +167,11 @@ fn read_bat() -> Option<Bat> {
     })
 }
 
+/// батарея без остальных датчиков (проба здоровья: Sys::new искал бы ещё видеокарту и термодатчики)
+pub fn battery() -> Option<Bat> {
+    read_bat()
+}
+
 fn find_temp() -> Option<String> {
     let mut best: Option<(i32, String)> = None;
     for e in fs::read_dir("/sys/class/hwmon").ok()?.flatten() {
