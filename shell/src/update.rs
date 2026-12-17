@@ -603,7 +603,7 @@ impl App {
         // пакеты системы и программы — тем же расписанием (не чаще раза в шесть часов): только проверка, ничего не ставится
         if yarro_px::time::unix_now().saturating_sub(self.st.ups.asked) >= ups_every {
             let tx = self.tx.clone();
-            crate::updpage::start(&mut self.st, tx, true);
+            crate::updpage::start(&mut self.st, tx, !distro_refreshes(crate::doctor::which("xcy")));
         }
     }
 
@@ -798,6 +798,21 @@ pub(crate) fn spawn_detached(what: &[&str]) {
     let Ok(f) = std::fs::File::create(&log) else { return };
     let Ok(f2) = f.try_clone() else { return };
     let _ = Command::new("setsid").arg("-f").arg(yarro_px::paths::self_exe()).arg("update").args(what).arg("--notify").stdin(Stdio::null()).stdout(f).stderr(f2).status();
+}
+
+/// xcyOS refreshes the package lists itself on a schedule (`xcy pkg check --watch`): the shell's background check
+/// then only reads what is known, no second download of the same lists (pure)
+pub fn distro_refreshes(have_xcy: bool) -> bool {
+    have_xcy
+}
+
+#[cfg(test)]
+mod distro_refresh_tests {
+    #[test]
+    fn one_scheduled_package_refresh() {
+        assert!(super::distro_refreshes(true));
+        assert!(!super::distro_refreshes(false));
+    }
 }
 
 #[cfg(test)]
