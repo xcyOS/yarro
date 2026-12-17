@@ -26,6 +26,22 @@ pub fn power_events() -> bool {
 }
 
 const RECORD: &str = "yarro-record.pid";
+/// $XDG_RUNTIME_DIR под inotify: начало записи придёт событием, тик не читает метку (recording_polled)
+static RUNTIME_WATCHED: AtomicBool = AtomicBool::new(false);
+
+/// каталог настроек под inotify: правку файла настроек приносит событие (on_watch), тик его не проверяет
+static SETTINGS_WATCHED: AtomicBool = AtomicBool::new(false);
+
+/// проверять ли файл настроек на тике: только когда его каталог не под inotify
+pub fn settings_polled() -> bool {
+    !SETTINGS_WATCHED.load(Ordering::Relaxed)
+}
+
+/// читать ли метку записи на тике: пока запись идёт (её процесс может умереть, не стерев метку) или
+/// когда каталог не под inotify. Иначе на cx метку читали на каждом тике, до восьми раз в секунду
+pub fn recording_polled(recording: bool) -> bool {
+    recording || !RUNTIME_WATCHED.load(Ordering::Relaxed)
+}
 // rtnetlink.h: маршруты и адреса IPv4 (по ним /proc/net/route и local_ip); не RTMGRP_LINK — у Wi-Fi он сыплет при каждом скане
 const RTMGRP_IPV4_IFADDR: u32 = 0x10;
 const RTMGRP_IPV4_ROUTE: u32 = 0x40;
@@ -115,9 +131,13 @@ pub fn spawn(tx: Sender<Msg>) {
         let mut dirs: Vec<(i32, Dir)> = vec![];
         if let Some(i) = &ino {
             let _ = std::fs::create_dir_all(&sdir);
-            dirs.extend(add_watch(i, &sdir).map(|w| (w, Dir::Settings(if beside { sname.clone() } else { format!("{sname}\0") }))));
+            let sw = add_watch(i, &sdir);
+            SETTINGS_WATCHED.store(sw.is_some(), Ordering::Relaxed);
+            dirs.extend(sw.map(|w| (w, Dir::Settings(if beside { sname.clone() } else { format!("{sname}\0") }))));
             dirs.extend(add_watch(i, &templates).map(|w| (w, Dir::Templates)));
-            dirs.extend(runtime.as_deref().and_then(|r| add_watch(i, r)).map(|w| (w, Dir::Runtime)));
+            let rw = runtime.as_deref().and_then(|r| add_watch(i, r));
+            RUNTIME_WATCHED.store(rw.is_some(), Ordering::Relaxed);
+            dirs.extend(rw.map(|w| (w, Dir::Runtime)));
         }
         let fds: Vec<(i32, u8)> = [(ino.as_ref(), 0u8), (route.as_ref(), 1), (power.as_ref(), 2)].into_iter().filter_map(|(f, k)| f.map(|f| (f.as_raw_fd(), k))).collect();
         if fds.is_empty() {
@@ -200,6 +220,15 @@ mod tests {
         assert!(file_event(&s, "settings.json") && file_event(&s, "templates"));
         assert!(!file_event(&s, "settings.json.tmp") && !file_event(&s, "palette.json"));
         assert!(file_event(&Dir::Runtime, RECORD) && !file_event(&Dir::Runtime, "pipewire-0.lock"));
+        // метку читает тик, только пока запись идёт или каталог не под inotify
+        RUNTIME_WATCHED.store(true, Ordering::Relaxed);
+        assert!(!recording_polled(false) && recording_polled(true));
+        RUNTIME_WATCHED.store(false, Ordering::Relaxed);
+        assert!(recording_polled(false));
+        SETTINGS_WATCHED.store(true, Ordering::Relaxed);
+        assert!(!settings_polled());
+        SETTINGS_WATCHED.store(false, Ordering::Relaxed);
+        assert!(settings_polled());
         assert!(file_event(&Dir::Templates, "foot.ini"));
         let old = Dir::Settings("yami-shell.json\0".into());
         assert!(file_event(&old, "yami-shell.json") && !file_event(&old, "templates"), "~/.config/templates is not ours");

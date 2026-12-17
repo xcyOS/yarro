@@ -651,7 +651,7 @@ impl State {
             tile_pending: None,
             power_arm: None,
             mic: vec![],
-            recording: false,
+            recording: crate::recording::running().is_some(),
             notif_open: None,
             dnd_shown: false,
             a11y_nodes: std::cell::RefCell::new(Vec::new()),
