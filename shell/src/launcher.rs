@@ -539,7 +539,7 @@ pub fn find_files(tx: Sender<Msg>, gen: Arc<AtomicU64>, q: String) {
         let ql = q.to_lowercase();
         let home = config::home();
         let mut found: Vec<(i32, PathBuf)> = vec![];
-        // индекс системы (plocate): мгновенно и по всему домашнему каталогу; свежих файлов в нём ещё нет
+        // индекс (xcy search или plocate): мгновенно и по всему домашнему каталогу; свежих файлов в нём ещё нет
         let indexed = locate_files(&ql, &home);
         let have_index = indexed.is_some();
         found.extend(indexed.unwrap_or_default());
@@ -554,8 +554,16 @@ pub fn find_files(tx: Sender<Msg>, gen: Arc<AtomicU64>, q: String) {
     });
 }
 
-/// plocate по имени файла: только своя домашняя папка и подключённые носители; скрытое и мусор сборки не берём
+/// индекс имён файлов: xcyOS ведёт свой (`xcy search`, обновляется службой раз в 30 минут), иначе plocate;
+/// нет ни того ни другого — None, и тогда обход домашней папки
 fn locate_files(ql: &str, home: &Path) -> Option<Vec<(i32, PathBuf)>> {
+    if crate::proc::have("xcy") {
+        // нет индекса (ещё не построен) — код ошибки, тогда пробуем plocate
+        let out = std::process::Command::new("xcy").args(["search", "query", "--"]).arg(ql).stderr(std::process::Stdio::null()).output();
+        if let Some(out) = out.ok().filter(|o| o.status.success()) {
+            return Some(index_hits(&String::from_utf8_lossy(&out.stdout), ql, home));
+        }
+    }
     if !crate::proc::have("plocate") {
         return None;
     }
@@ -564,9 +572,14 @@ fn locate_files(ql: &str, home: &Path) -> Option<Vec<(i32, PathBuf)>> {
         // 1 — «ничего не нашлось»; остальное (нет базы) — как будто индекса нет
         return if out.status.code() == Some(1) { Some(vec![]) } else { None };
     }
+    Some(index_hits(&String::from_utf8_lossy(&out.stdout), ql, home))
+}
+
+/// пути индекса (по одному в строке): только своя домашняя папка и подключённые носители, скрытое и мусор сборки не берём
+fn index_hits(lines: &str, ql: &str, home: &Path) -> Vec<(i32, PathBuf)> {
     let media = |p: &Path| ["/run/media", "/media", "/mnt"].iter().any(|m| p.starts_with(m));
     let mut v = vec![];
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    for line in lines.lines() {
         let p = PathBuf::from(line);
         if !(p.starts_with(home) || media(&p)) || !path_ok(&p, home) {
             continue;
@@ -577,7 +590,7 @@ fn locate_files(ql: &str, home: &Path) -> Option<Vec<(i32, PathBuf)>> {
             v.push((s, p));
         }
     }
-    Some(v)
+    v
 }
 
 /// путь без скрытых папок и мусора сборки (кэши, node_modules, target): в поиске их никто не ждёт
@@ -1376,6 +1389,18 @@ mod file_search_tests {
         assert_eq!(file_icon(Path::new("/h/a.flac")), "music");
         assert_eq!(file_icon(Path::new("/h/a.txt")), "copy");
         assert_eq!(file_icon(Path::new("/tmp")), "folder");
+    }
+
+    #[test]
+    fn index_lines_keep_only_home_files_that_match() {
+        let d = std::env::temp_dir().join(format!("yarro-index-{}", std::process::id()));
+        std::fs::create_dir_all(d.join(".cache")).unwrap();
+        std::fs::write(d.join("report.pdf"), "").unwrap();
+        std::fs::write(d.join(".cache/report.tmp"), "").unwrap();
+        let lines = format!("{0}/report.pdf\n{0}/.cache/report.tmp\n/etc/report.conf\n{0}/gone-report.txt\n", d.display());
+        let hits = super::index_hits(&lines, "report", &d);
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(hits.iter().map(|(_, p)| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>(), ["report.pdf"]);
     }
 
     #[test]
