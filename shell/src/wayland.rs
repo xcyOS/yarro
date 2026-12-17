@@ -101,6 +101,7 @@ impl LayerShellHandler for App {
             s.frame_pending = false;
             // после configure нужен коммит, даже если картинка та же
             s.drawn = 0;
+            s.tiles.clear();
         }
     }
 }

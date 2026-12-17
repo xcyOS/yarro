@@ -206,6 +206,14 @@ impl App {
             s.tips = Ui::take_tips();
             s.anim = ui.anim;
         }
+        let tiles = if matches!(s.kind, SKind::Wall | SKind::Curtain | SKind::Dim | SKind::Catcher) {
+            Vec::new()
+        } else {
+            // первое слово — размеры: сменились (масштаб, configure) — повреждается всё
+            let mut t = vec![frame_hash(&[], [bw, bh, pw, ph])];
+            t.extend(tile_hashes(buf, bw, bh));
+            t
+        };
         // тот же кадр, что уже у композитора (часы без секунд, датчики не сдвинулись): не отдавать —
         // композитору нечего пересобирать. Обои, скриншот и шторка рисуются один раз и так
         let hash = if s.anim || done_closing || matches!(s.kind, SKind::Wall | SKind::Curtain) { 0 } else { frame_hash(buf, [s.w, s.h, pw, ph]) };
@@ -226,7 +234,18 @@ impl App {
         if let Some(vp) = &s.viewport {
             vp.set_destination(s.w.max(1), s.h.max(1));
         }
-        surf.damage_buffer(0, 0, pw, ph);
+        // повреждение — только сменившиеся плитки: часы бара меняют сотню пикселей, а не весь бар,
+        // и композитор перезаливает и пересобирает (с размытием под баром) только их
+        match (!tiles.is_empty() && tiles.len() == s.tiles.len() && tiles[0] == s.tiles[0]).then(|| changed_rects(&s.tiles[1..], &tiles[1..], bw, bh)) {
+            Some(rects) => {
+                for r in rects {
+                    let q = to_phys(r, bw, bh, pw, ph);
+                    surf.damage_buffer(q.x, q.y, q.w, q.h);
+                }
+            }
+            None => surf.damage_buffer(0, 0, pw, ph),
+        }
+        s.tiles = tiles;
         // поверхность ввода (заголовки окон: только видимые куски)
         if s.input != s.input_set {
             if let Ok(r) = Region::new(&self.compositor) {
@@ -296,6 +315,80 @@ fn frame_hash(px: &[u32], dims: [i32; 4]) -> u64 {
     h | 1
 }
 
+/// плитка повреждения в логических точках: строка бара — 4 плитки в высоту, часы — 2-3 в ширину
+const TILE_W: i32 = 64;
+const TILE_H: i32 = 16;
+/// больше прямоугольников повреждения — один общий: композитору дешевле один большой, чем сотня мелких
+const MAX_RECTS: usize = 16;
+
+/// FNV каждой плитки TILE_W×TILE_H холста w×h, построчно
+pub(crate) fn tile_hashes(px: &[u32], w: i32, h: i32) -> Vec<u64> {
+    let (cols, rows) = ((w + TILE_W - 1) / TILE_W, (h + TILE_H - 1) / TILE_H);
+    let mut out = vec![yarro_px::FNV0; (cols * rows) as usize];
+    for y in 0..h {
+        let row = &px[(y * w) as usize..((y + 1) * w) as usize];
+        let base = ((y / TILE_H) * cols) as usize;
+        for (c, chunk) in row.chunks(TILE_W as usize).enumerate() {
+            let mut hh = out[base + c];
+            for v in chunk {
+                hh = (hh ^ *v as u64).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            out[base + c] = hh;
+        }
+    }
+    out
+}
+
+/// сменившиеся плитки — прямоугольниками: подряд идущие в строке сливаются, одинаковые
+/// соседние строки — тоже; больше MAX_RECTS — их общая рамка
+pub(crate) fn changed_rects(old: &[u64], new: &[u64], w: i32, h: i32) -> Vec<R> {
+    let cols = (w + TILE_W - 1) / TILE_W;
+    let mut rects: Vec<R> = vec![];
+    for (ri, (o, n)) in old.chunks(cols as usize).zip(new.chunks(cols as usize)).enumerate() {
+        let y = ri as i32 * TILE_H;
+        let th = TILE_H.min(h - y);
+        let mut c = 0;
+        while c < cols as usize {
+            if o[c] == n[c] {
+                c += 1;
+                continue;
+            }
+            let start = c;
+            while c < cols as usize && o[c] != n[c] {
+                c += 1;
+            }
+            let x = start as i32 * TILE_W;
+            let rw = (c as i32 * TILE_W).min(w) - x;
+            // та же полоса строкой выше — продлить её вниз
+            if let Some(up) = rects.iter_mut().find(|q| q.x == x && q.w == rw && q.y + q.h == y) {
+                up.h += th;
+            } else {
+                rects.push(R::new(x, y, rw, th));
+            }
+        }
+    }
+    if rects.len() > MAX_RECTS {
+        let (x0, y0) = (rects.iter().map(|q| q.x).min().unwrap_or(0), rects.iter().map(|q| q.y).min().unwrap_or(0));
+        let (x1, y1) = (rects.iter().map(|q| q.x + q.w).max().unwrap_or(w), rects.iter().map(|q| q.y + q.h).max().unwrap_or(h));
+        rects = vec![R::new(x0, y0, x1 - x0, y1 - y0)];
+    }
+    rects
+}
+
+/// логический прямоугольник холста bw×bh — в пиксели буфера pw×ph, с запасом в пиксель
+/// (увеличение ближайшим соседом сдвигает края на долю пикселя)
+pub(crate) fn to_phys(r: R, bw: i32, bh: i32, pw: i32, ph: i32) -> R {
+    if (pw, ph) == (bw, bh) {
+        return r;
+    }
+    let (sx, sy) = (pw as f64 / bw as f64, ph as f64 / bh as f64);
+    let x0 = ((r.x as f64 * sx).floor() as i32 - 1).max(0);
+    let y0 = ((r.y as f64 * sy).floor() as i32 - 1).max(0);
+    let x1 = (((r.x + r.w) as f64 * sx).ceil() as i32 + 1).min(pw);
+    let y1 = (((r.y + r.h) as f64 * sy).ceil() as i32 + 1).min(ph);
+    R::new(x0, y0, x1 - x0, y1 - y0)
+}
+
 /// группа анимаций поверхности (config::ANIM_GROUPS); шторка — как окна
 pub fn anim_group(k: &SKind) -> &'static str {
     match k {
@@ -323,4 +416,52 @@ pub fn reveal_of(st: &State, s: &Surf, group: &str) -> (f32, bool) {
 /// зеркалятся поверхности с интерфейсом (бар, окна, меню, уведомления, док); картинка рабочего стола и его виджеты остаются как есть
 pub fn mirrors(k: &SKind) -> bool {
     matches!(k, SKind::Bar | SKind::Modal | SKind::Popup | SKind::Menu | SKind::Notifs | SKind::Osd | SKind::Tip | SKind::Dock)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{R, changed_rects, tile_hashes, to_phys};
+
+    /// a commit damaged the whole buffer, so a clock tick made the compositor
+    /// re-upload and recompose (and re-blur) the full bar every minute
+    #[test]
+    fn a_changed_clock_damages_only_its_tiles() {
+        let (w, h) = (640, 32);
+        let mut px = vec![0u32; (w * h) as usize];
+        let before = tile_hashes(&px, w, h);
+        // «часы»: 20×10 точек в x 600..620, y 10..20 — последняя колонка плиток
+        for y in 10..20 {
+            for x in 600..620 {
+                px[(y * w + x) as usize] = 0xffff_ffff;
+            }
+        }
+        let after = tile_hashes(&px, w, h);
+        assert_eq!(changed_rects(&before, &after, w, h), vec![R::new(576, 0, 64, 32)]);
+        assert!(changed_rects(&after, &after, w, h).is_empty(), "the same frame damages nothing");
+    }
+
+    #[test]
+    fn many_scattered_tiles_become_one_bounding_rect() {
+        let (w, h) = (64 * 40, 16);
+        let mut px = vec![0u32; (w * h) as usize];
+        let before = tile_hashes(&px, w, h);
+        for c in (0..40).step_by(2) {
+            px[(c * 64) as usize] = 1;
+        }
+        let rects = changed_rects(&before, &tile_hashes(&px, w, h), w, h);
+        assert_eq!(rects, vec![R::new(0, 0, 64 * 39, 16)]);
+    }
+
+    #[test]
+    fn a_partial_last_tile_and_fractional_scale_stay_inside_the_buffer() {
+        let (w, h) = (100, 20);
+        let px = vec![0u32; (w * h) as usize];
+        let mut other = px.clone();
+        other[(19 * w + 99) as usize] = 7;
+        let rects = changed_rects(&tile_hashes(&px, w, h), &tile_hashes(&other, w, h), w, h);
+        assert_eq!(rects, vec![R::new(64, 16, 36, 4)]);
+        let q = to_phys(rects[0], w, h, 125, 25);
+        assert!(q.x >= 0 && q.y >= 0 && q.x + q.w <= 125 && q.y + q.h <= 25, "{q:?}");
+        assert!(q.x <= 80 && q.x + q.w >= 125, "covers the scaled tile: {q:?}");
+    }
 }
