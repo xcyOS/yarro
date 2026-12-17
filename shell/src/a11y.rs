@@ -140,12 +140,39 @@ impl App {
                 return;
             }
             let title = crate::i18n::tr("настройки").to_string();
-            let tx = self.tx.clone();
+            // the sender is cloned only when the tree goes out: a clone dropped unused pings calloop's channel
+            // (PingOnDrop), the ping wakes the loop, the loop flushes again: yarrod spun ~3,000 times a second
+            // with the settings open (trace on the first real install)
+            let tx = &self.tx;
             self.a11y.frame(&self.st.a11y_nodes.borrow(), self.st.a11y_focus, self.st.stab, &title, move || {
+                let tx = tx.clone();
                 Box::new(move |idx, click| {
                     let _ = tx.send(crate::app::Msg::A11y(idx, click));
                 })
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod spin_tests {
+    /// calloop's channel pings the loop when a Sender is dropped (to notice the last one going): a clone made per
+    /// frame and dropped unused wakes the loop, which flushes a frame again. yarrod spun ~3,000 times a second
+    #[test]
+    fn a_dropped_sender_clone_wakes_the_loop_so_no_frame_path_clones_one() {
+        use calloop::{EventLoop, channel};
+        use std::time::{Duration, Instant};
+        let mut ev: EventLoop<u32> = EventLoop::try_new().unwrap();
+        let (tx, rx) = channel::channel::<()>();
+        ev.handle().insert_source(rx, |_, _, n: &mut u32| *n += 1).unwrap();
+        let mut n = 0;
+        drop(tx.clone());
+        let t = Instant::now();
+        ev.dispatch(Some(Duration::from_secs(2)), &mut n).unwrap();
+        assert!(t.elapsed() < Duration::from_secs(1), "a dropped clone woke the loop at once");
+        // the frame path: a11y_sync clones the sender only inside the factory, which runs when the tree goes out
+        let src = include_str!("a11y.rs");
+        let body = &src[src.find("pub fn a11y_sync").unwrap()..src.find("mod spin_tests").unwrap()];
+        assert!(!body.contains("self.tx.clone()"), "a11y_sync clones the sender every frame again");
     }
 }
