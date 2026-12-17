@@ -97,6 +97,7 @@ mod panels;
 mod input;
 mod prefs;
 mod proc;
+mod pulsesub;
 mod render;
 mod wayland;
 mod plugins;
