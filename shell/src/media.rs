@@ -1,12 +1,11 @@
-// Музыка: `playerctl -a -F metadata` сообщает о смене трека и паузе каждого плеера, список
-// живых плееров — сигналы шины (NameOwnerChanged имён org.mpris.MediaPlayer2.*), без опроса.
+// Музыка: смена трека и пауза каждого плеера — его сигналы MPRIS на шине (PropertiesChanged, Seeked), список
+// живых плееров — сигналы шины (NameOwnerChanged имён org.mpris.MediaPlayer2.*), без опроса и без дочерних процессов.
 // Показан и управляется один (`App::media_pick_sync`): выбранный в шапке всплывашки, пока жив, иначе
 // заигравший последним (#24: вкладка YouTube на паузе не заслоняет Spotify). Обложка скачивается
 // один раз и пикселизуется под стиль. Кнопки — playerctl -p <плеер> play-pause / next / previous.
 
 use crate::app::{App, Msg, SKind};
 use calloop::channel::Sender;
-use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
@@ -103,13 +102,115 @@ fn watch_players(tx: Sender<Msg>) {
         .and_then(|b| b.arg0ns(MPRIS.trim_end_matches('.')));
     let Ok(rule) = rule.map(|b| b.build()) else { return };
     let Ok(it) = MessageIterator::for_match_rule(rule, &c, Some(16)) else { return };
-    let _ = tx.send(Msg::Players(list(&c)));
+    let mut known = list(&c);
+    let _ = tx.send(Msg::Players(known.clone()));
     for m in it {
         if m.is_err() {
             continue;
         }
-        if tx.send(Msg::Players(list(&c))).is_err() {
+        let now = list(&c);
+        // пришедший плеер показан сразу, даже на паузе и без единого сигнала
+        for inst in now.iter().filter(|n| !known.contains(n)) {
+            if let Some(st) = read_state(&c, inst) {
+                let _ = tx.send(Msg::Media(st));
+            }
+        }
+        if tx.send(Msg::Players(now.clone())).is_err() {
             return;
+        }
+        known = now;
+    }
+}
+
+const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
+const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
+
+/// строка плеера из его свойств (Properties.GetAll интерфейса Player), как раньше её печатал playerctl
+fn state_from(inst: &str, props: &std::collections::HashMap<String, zbus::zvariant::OwnedValue>) -> MediaState {
+    use zbus::zvariant::OwnedValue;
+    let text = |v: Option<&OwnedValue>| v.and_then(|v| String::try_from(v.try_clone().ok()?).ok()).unwrap_or_default();
+    let micros = |v: Option<&OwnedValue>| v.and_then(|v| i64::try_from(v).ok().or_else(|| u64::try_from(v).ok().map(|u| u as i64))).unwrap_or(0) as f64 / 1e6;
+    let meta: std::collections::HashMap<String, OwnedValue> = props.get("Metadata").and_then(|v| v.try_clone().ok()).and_then(|v| v.try_into().ok()).unwrap_or_default();
+    let artist = meta
+        .get("xesam:artist")
+        .and_then(|v| v.try_clone().ok())
+        .and_then(|v| Vec::<String>::try_from(v).ok())
+        .map(|a| a.join(", "))
+        .unwrap_or_else(|| text(meta.get("xesam:artist")));
+    MediaState {
+        inst: inst.into(),
+        player: inst.split('.').next().unwrap_or(inst).into(),
+        status: text(props.get("PlaybackStatus")),
+        artist,
+        title: text(meta.get("xesam:title")),
+        art: text(meta.get("mpris:artUrl")),
+        length: micros(meta.get("mpris:length")),
+        pos: micros(props.get("Position")),
+        at: Instant::now(),
+        played: None,
+        shuffle: props.get("Shuffle").and_then(|v| bool::try_from(v).ok()),
+        looping: text(props.get("LoopStatus")),
+    }
+}
+
+fn read_state(c: &zbus::blocking::Connection, inst: &str) -> Option<MediaState> {
+    let dest = format!("{MPRIS}{inst}");
+    let reply = c.call_method(Some(dest.as_str()), MPRIS_PATH, Some("org.freedesktop.DBus.Properties"), "GetAll", &(PLAYER_IFACE,)).ok()?;
+    let props: std::collections::HashMap<String, zbus::zvariant::OwnedValue> = reply.body().deserialize().ok()?;
+    Some(state_from(inst, &props))
+}
+
+/// плееры на шине: уникальное имя → имя без «org.mpris.MediaPlayer2.»
+fn owners(c: &zbus::blocking::Connection) -> std::collections::HashMap<String, String> {
+    use zbus::blocking::fdo::DBusProxy;
+    let Ok(p) = DBusProxy::new(c) else { return Default::default() };
+    let names = p.list_names().unwrap_or_default();
+    names
+        .iter()
+        .filter_map(|n| {
+            let inst = n.as_str().strip_prefix(MPRIS)?;
+            let owner = p.get_name_owner(zbus::names::BusName::try_from(n.as_str()).ok()?).ok()?;
+            Some((owner.to_string(), inst.to_string()))
+        })
+        .collect()
+}
+
+/// смена трека, паузы, перемотка — сигналы плееров на пути /org/mpris/MediaPlayer2 (PropertiesChanged,
+/// Seeked), прямо с шины: без постоянного дочернего playerctl. Новые плееры — каждый раз, когда
+/// меняется их список (NameOwnerChanged), так и пауза без сигналов видна сразу
+fn follow(tx: Sender<Msg>) {
+    use zbus::blocking::{Connection, MessageIterator};
+    let Ok(c) = Connection::session() else { return };
+    let Ok(rule) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).path(MPRIS_PATH).map(|b| b.build()) else { return };
+    let Ok(it) = MessageIterator::for_match_rule(rule, &c, Some(64)) else { return };
+    let mut who = owners(&c);
+    for inst in who.values() {
+        if let Some(m) = read_state(&c, inst) {
+            let _ = tx.send(Msg::Media(m));
+        }
+    }
+    for m in it {
+        let Ok(m) = m else { continue };
+        let hdr = m.header();
+        let iface = hdr.interface().map(|i| i.as_str().to_string()).unwrap_or_default();
+        let member = hdr.member().map(|i| i.as_str().to_string()).unwrap_or_default();
+        let ours = match member.as_str() {
+            "PropertiesChanged" => m.body().deserialize::<(String, std::collections::HashMap<String, zbus::zvariant::OwnedValue>, Vec<String>)>().is_ok_and(|(i, ..)| i == PLAYER_IFACE),
+            "Seeked" => iface == PLAYER_IFACE,
+            _ => false,
+        };
+        let Some(sender) = hdr.sender().map(|s| s.to_string()) else { continue };
+        if !ours {
+            continue;
+        }
+        if !who.contains_key(&sender) {
+            who = owners(&c);
+        }
+        let Some(inst) = who.get(&sender) else { continue };
+        if let Some(st) = read_state(&c, inst) {
+            if tx.send(Msg::Media(st)).is_err() {
+                return;
+            }
         }
     }
 }
@@ -117,49 +218,7 @@ fn watch_players(tx: Sender<Msg>) {
 pub fn spawn(tx: Sender<Msg>) {
     let t = tx.clone();
     std::thread::Builder::new().name("mpris".into()).spawn(move || watch_players(t)).ok();
-    std::thread::Builder::new()
-        .name("media".into())
-        .spawn(move || loop {
-            let fmt = "{{playerInstance}}\t{{playerName}}\t{{status}}\t{{artist}}\t{{title}}\t{{mpris:artUrl}}\t{{mpris:length}}\t{{position}}\t{{shuffle}}\t{{loop}}";
-            // -a: строки всех плееров, не только «главного» по мнению playerctl; пустая — плееров не осталось
-            let Ok(mut c) = crate::proc::owned(Command::new("playerctl").args(["-a", "-F", "metadata", "--format", fmt]).stdout(Stdio::piped()).stderr(Stdio::null())).spawn() else {
-                std::thread::sleep(std::time::Duration::from_secs(30));
-                continue;
-            };
-            let Some(out) = c.stdout.take() else {
-                let _ = c.kill();
-                let _ = c.wait();
-                continue;
-            };
-            for l in BufReader::new(out).lines() {
-                let Ok(l) = l else { break };
-                let f: Vec<&str> = l.split('\t').collect();
-                let g = |i: usize| f.get(i).copied().unwrap_or("").to_string();
-                let m = MediaState {
-                    inst: g(0),
-                    player: g(1),
-                    status: g(2),
-                    artist: g(3),
-                    title: g(4),
-                    art: g(5),
-                    length: g(6).parse::<f64>().unwrap_or(0.0) / 1e6,
-                    pos: g(7).parse::<f64>().unwrap_or(0.0) / 1e6,
-                    at: Instant::now(),
-                    played: None,
-                    shuffle: match g(8).as_str() {
-                        "true" => Some(true),
-                        "false" => Some(false),
-                        _ => None,
-                    },
-                    looping: g(9),
-                };
-                let _ = tx.send(Msg::Media(m));
-            }
-            let _ = c.wait();
-            let _ = tx.send(Msg::Media(MediaState::default()));
-            std::thread::sleep(std::time::Duration::from_secs(3));
-        })
-        .ok();
+    std::thread::Builder::new().name("media".into()).spawn(move || follow(tx)).ok();
 }
 
 /// обложка: файл или ссылка → 64×64 клетками по 2 px
@@ -464,10 +523,6 @@ mod bus_tests {
 
     #[test]
     fn a_player_on_a_private_bus_is_listed_and_its_track_is_read() {
-        if Cmd::new("playerctl").arg("--version").stdout(Sio::null()).stderr(Sio::null()).status().is_err() {
-            eprintln!("no playerctl: the private-bus music test is skipped");
-            return;
-        }
         let Ok(mut bus) = Cmd::new("dbus-daemon").args(["--session", "--nofork", "--print-address=1"]).stdout(Sio::piped()).stderr(Sio::null()).spawn() else {
             eprintln!("no dbus-daemon: the private-bus music test is skipped");
             return;
@@ -488,7 +543,7 @@ mod bus_tests {
     #[test]
     #[ignore]
     fn inner_music_over_the_bus() {
-        // the player first, so that the shell finds it both by the list and by playerctl
+        // the player first, so that the shell finds it both by the list and by its first read
         let c = zbus::blocking::Connection::session().expect("session bus");
         c.object_server().at("/org/mpris/MediaPlayer2", Root).unwrap();
         c.object_server().at("/org/mpris/MediaPlayer2", Player).unwrap();
@@ -511,5 +566,7 @@ mod bus_tests {
         let s = got.iter().find_map(|m| if let Msg::Media(s) = m { (s.title == "Test Song").then_some(s) } else { None }).expect("no media state with the track arrived");
         assert_eq!((s.inst.as_str(), s.status.as_str(), s.artist.as_str()), ("fake", "Playing", "Test Artist"));
         assert!((s.length - 215.0).abs() < 0.01, "length in seconds: {}", s.length);
+        assert!((s.pos - 30.0).abs() < 0.01, "position in seconds: {}", s.pos);
+        assert_eq!(s.player, "fake");
     }
 }
