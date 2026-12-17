@@ -252,6 +252,8 @@ pub struct Settings {
     /// пикселизация своих обоев: 1 — как есть, дальше клетки крупнее (wall::cell)
     pub wall_pixel: i32,
     pub wall_kanji: bool,
+    /// под syndr: его сетка точек поверх обоев (точки едут вместе с холстом)
+    pub wall_dots: bool,
     /// "fill" — заполнить экран (лишнее обрезать), "fit" — вписать целиком, поля цвета фона
     pub wall_fit: String,
     /// окраска своих обоев: "" — как есть, "tint" — оттенок акцента, "palette" — тона палитры с дизерингом
@@ -657,7 +659,7 @@ pub fn page_keys(tab: &str) -> &'static [&'static str] {
         "access" => &["highContrast", "reduceMotion"],
         "power" => &["lockAfter", "screenOffAfter", "lockSleep", "profileBattery", "profileAc", "kbdLight", "kbdIdleSecs"],
         "anim" => &["animations", "animSpeed", "animClose", "reveal", "revealGrain", "anims"],
-        "wall" => &["wallDir", "wallFit", "wallPixel", "wallTone", "wallDim", "wallKanji"],
+        "wall" => &["wallDir", "wallFit", "wallPixel", "wallTone", "wallDim", "wallKanji", "wallDots"],
         "bar" => &["bar*", "taskWidth", "cpuStyle", "tempStyle", "trayMode", "trayPixel", "batHideFull", "privacyMic", "privacyCam", "privacyScreen", "mediaViz", "mediaView", "controlTiles"],
         "widgets" => &["widgets", "widgetContrast", "widgetLook", "widgetPanel", "widgetAlpha", "widgetRadius", "widgetBorder", "widgetShadow"],
         "dock" => &["dock*"],
@@ -914,6 +916,7 @@ impl Default for Settings {
             wall_sort: String::new(),
             wall_pixel: 1,
             wall_kanji: true,
+            wall_dots: true,
             wall_fit: "fill".into(),
             wall_tone: String::new(),
             wall_dim: 0.0,

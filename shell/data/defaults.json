@@ -46,6 +46,7 @@
   "templatesOff": [],
   "themeGtk4": true,
   "wallKanji": true,
+  "wallDots": true,
   "wallSkwd": false,
   "wallSkwdColors": true,
   "iconTheme": "",

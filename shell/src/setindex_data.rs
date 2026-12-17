@@ -199,6 +199,7 @@ pub const INDEX: &[Entry] = &[
     Entry { tab: "wall", label: "затемнение", kw: "" },
     Entry { tab: "wall", label: "палитра из обоев", kw: "wallpaper palette accent from picture automatic colors" },
     Entry { tab: "wall", label: "знак yarro на обоях", kw: "" },
+    Entry { tab: "wall", label: "точки syndr", kw: "dots grid сетка" },
     Entry { tab: "wall", label: "обои из skwd-wall", kw: "" },
     Entry { tab: "wall", label: "его палитра", kw: "" },
     Entry { tab: "screens", label: "экраны — тащи мышкой, чтобы расставить", kw: "" },

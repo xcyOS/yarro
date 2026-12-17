@@ -30,6 +30,23 @@ pub fn syndr_portals_conf(s: &Settings) -> String {
     )
 }
 
+/// syndr's own file (xcyOS /etc, else the package's /usr/share) already says what yarro wants:
+/// then a user copy only shadows it and goes stale when the system file changes
+fn syndr_system_suffices(system: Option<&str>, fc: &str) -> bool {
+    let Some(text) = system else { return false };
+    let line = text.lines().map(str::trim).find_map(|l| l.strip_prefix("org.freedesktop.impl.portal.FileChooser="));
+    match line {
+        Some(v) => v == fc,
+        None => fc == "gtk;" && text.lines().any(|l| l.trim() == "default=gtk"),
+    }
+}
+
+fn syndr_system_conf() -> Option<String> {
+    ["/etc/xdg/xdg-desktop-portal/syndr-portals.conf", "/usr/share/xdg-desktop-portal/syndr-portals.conf"]
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok())
+}
+
 /// переписать, если файла нет или он наш; свой (без «# yarro:») — не трогаем
 pub fn write_portals(s: &Settings) {
     // xdg-desktop-portal reads <desktop>-portals.conf for XDG_CURRENT_DESKTOP: under syndr the niri file is never read
@@ -44,9 +61,18 @@ pub fn write_portals(s: &Settings) {
         Ok(t) => t.starts_with("# yarro:") || t.starts_with("# yami:"),
         Err(_) => crate::proc::have("xcy-files") || (!syndr && crate::proc::have("yarro-agents")),
     };
-    if mine {
-        let _ = crate::config::write_atomic(&p, &if syndr { syndr_portals_conf(s) } else { portals_conf(s) });
+    if !mine {
+        return;
     }
+    if syndr {
+        let fc = if s.portal_files && crate::proc::have("xcy-files") { "xcy-files;gtk;" } else { "gtk;" };
+        if syndr_system_suffices(syndr_system_conf().as_deref(), fc) {
+            // наш старый файл заслонял бы системный: убрать
+            let _ = std::fs::remove_file(&p);
+            return;
+        }
+    }
+    let _ = crate::config::write_atomic(&p, &if syndr { syndr_portals_conf(s) } else { portals_conf(s) });
 }
 
 /// переключатели вкладки; true — ключ наш
@@ -202,6 +228,17 @@ mod alive_tests {
             None => std::env::remove_var("XDG_RUNTIME_DIR"),
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn syndr_needs_no_user_portals_when_the_system_file_agrees() {
+        let xcyos = "[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=xcy-files;gtk;\n";
+        let package = "[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.ScreenCast=wlr;cosmic\n";
+        assert!(super::syndr_system_suffices(Some(xcyos), "xcy-files;gtk;"));
+        assert!(!super::syndr_system_suffices(Some(xcyos), "gtk;"), "files dialog turned off: yarro's own file says so");
+        assert!(super::syndr_system_suffices(Some(package), "gtk;"));
+        assert!(!super::syndr_system_suffices(Some(package), "xcy-files;gtk;"));
+        assert!(!super::syndr_system_suffices(None, "gtk;"));
     }
 
     #[test]

@@ -413,9 +413,11 @@ pub fn kdl(set: &crate::config::Settings) -> String {
             line += &format!(" hotkey-overlay-title={}", kdl_str(&title));
         }
         // xcy-files не выбран при установке: домашняя папка в файловом менеджере по умолчанию
+        let term = terminal_act(&crate::launcher::term());
         let act = match b.id {
             _ if desk_max => "maximize-window-to-edges;",
             "files" if !crate::proc::have("xcy-files") => r#"spawn-sh "xdg-open ~";"#,
+            "terminal" => term.as_str(),
             _ => b.act,
         };
         line += &format!(" {{ {act} }}");
@@ -507,6 +509,12 @@ pub fn syndr_action(act: &str) -> Option<String> {
     Some(same.to_string())
 }
 
+/// the terminal key's action: the terminal this system has (kitty first). A fixed `spawn "kitty"` did nothing on the
+/// first real xcyOS install, which ships foot
+pub fn terminal_act(term: &str) -> String {
+    format!("spawn {};", kdl_str(term))
+}
+
 /// the shell's bindings as syndr keybindings: the same table, keys and custom commands as for niri
 pub fn syndr_binds(set: &crate::config::Settings) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vec![];
@@ -517,8 +525,13 @@ pub fn syndr_binds(set: &crate::config::Settings) -> Vec<(String, String)> {
             }
         }
     };
+    let term = terminal_act(&crate::launcher::term());
     for b in BINDS {
-        let act = if b.id == "files" && !crate::proc::have("xcy-files") { r#"spawn-sh "xdg-open ~";"# } else { b.act };
+        let act = match b.id {
+            "files" if !crate::proc::have("xcy-files") => r#"spawn-sh "xdg-open ~";"#,
+            "terminal" => term.as_str(),
+            _ => b.act,
+        };
         push(syndr_combo(&key_of(set, b)), syndr_action(act));
     }
     for c in &set.custom_binds {
@@ -1037,5 +1050,10 @@ mod search_tests {
         assert!(key_matches(b, "Mod+Escape", "LOCK screen"), "several words, any case");
         assert!(!key_matches(b, "Mod+Escape", "volume"));
     }
-}
 
+    #[test]
+    fn the_terminal_key_runs_the_installed_terminal() {
+        assert_eq!(terminal_act("foot"), r#"spawn "foot";"#);
+        assert_eq!(syndr_action(&terminal_act("foot")).as_deref(), Some("spawn foot"));
+    }
+}

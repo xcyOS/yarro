@@ -157,7 +157,8 @@ impl App {
             self.welcome_tick();
             self.skwd_tick();
             // ночной свет упал сам — значок в баре гаснет
-            let n = self.st.night.running();
+            // under syndr nothing runs: the switch itself is the state
+            let n = if crate::night::native() { self.st.set.night } else { self.st.night.running() };
             if n != self.st.night.on {
                 self.st.night.on = n;
                 self.dirty(&SKind::Bar);
