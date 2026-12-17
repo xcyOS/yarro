@@ -105,13 +105,17 @@ pub fn syndr_changes(file: Option<&Path>, dots: bool) -> Vec<(String, Option<ser
 
 /// write the baked picture (cells grown back to screen size without smoothing, so the pixel look survives syndr's
 /// scaling), drop older bakes, and tell syndr. Runs in the wallpaper thread
-fn hand_to_syndr(img: Option<&Img>, key: &str, w: u32, h: u32, dots: bool) {
+/// mark: тема и шрифт, чтобы нарисовать знак yarro поверх (wallKanji)
+fn hand_to_syndr(img: Option<&Img>, key: &str, w: u32, h: u32, dots: bool, mark: Option<(Theme, String)>) {
     let dir = config::state_dir();
     let file = img.and_then(|img| {
         let rgb: Vec<u8> = img.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
         let mut buf = image::RgbImage::from_raw(img.w as u32, img.h as u32, rgb)?;
         if (img.w as u32, img.h as u32) != (w, h) && img.w as u32 <= w {
             buf = image::imageops::resize(&buf, w, h, image::imageops::FilterType::Nearest);
+        }
+        if let Some((t, family)) = &mark {
+            stamp_mark(&mut buf, *t, family);
         }
         let dst = syndr_file(&dir, key);
         let tmp = dst.with_extension("png.tmp");
@@ -518,15 +522,34 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         }
     }
     if st.set.wall_kanji {
-        // знак yarro в правом нижнем углу: рыбка и слово (раньше здесь был иероглиф 闇); ключ
-        // wallKanji остался как был, чтобы настройки не потерялись
-        let face = font::px(32);
-        let word = yarro_px::brand::NAME.to_lowercase();
-        let (tw, th) = (ui.w(face, &word), ui.f.line(face));
-        let (fw, fh) = yarro_px::brand::mark_size(4);
-        let (x, y) = (w - 40 - tw - 14 - fw, h - 32 - th.max(fh));
-        yarro_px::brand::mark(ui, x, y + (th.max(fh) - fh) / 2, 4, 0.55);
-        ui.text(face, x + fw + 14, y + (th.max(fh) - th) / 2, &word, t.red.fade(0.45));
+        mark(ui, w, h);
+    }
+}
+
+/// знак yarro в правом нижнем углу: рыбка и слово (раньше здесь был иероглиф 闇); ключ
+/// wallKanji остался как был, чтобы настройки не потерялись
+fn mark(ui: &mut Ui, w: i32, h: i32) {
+    let face = font::px(32);
+    let word = yarro_px::brand::NAME.to_lowercase();
+    let (tw, th) = (ui.w(face, &word), ui.f.line(face));
+    let (fw, fh) = yarro_px::brand::mark_size(4);
+    let (x, y) = (w - 40 - tw - 14 - fw, h - 32 - th.max(fh));
+    yarro_px::brand::mark(ui, x, y + (th.max(fh) - fh) / 2, 4, 0.55);
+    let red = ui.t.red.fade(0.45);
+    ui.text(face, x + fw + 14, y + (th.max(fh) - th) / 2, &word, red);
+}
+
+/// знак — прямо в картинку для syndr: своей поверхности обоев у шелла там нет. Шрифты
+/// грузятся на этот раз и тут же отпускаются (обои меняют редко)
+fn stamp_mark(buf: &mut image::RgbImage, t: Theme, family: &str) {
+    let (w, h) = (buf.width() as i32, buf.height() as i32);
+    let mut px: Vec<u32> = buf.pixels().map(|p| 0xff00_0000 | (p.0[0] as u32) << 16 | (p.0[1] as u32) << 8 | p.0[2] as u32).collect();
+    let (mut fonts, mut icons) = (crate::font::Fonts::with(family), yarro_px::icons::Icons::new(""));
+    let mut ui = Ui { cv: crate::gfx::Canvas::new(&mut px, w, h), f: &mut fonts, ic: &mut icons, t, zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr };
+    mark(&mut ui, w, h);
+    drop(ui);
+    for (dst, p) in buf.pixels_mut().zip(px) {
+        dst.0 = [(p >> 16) as u8, (p >> 8) as u8, p as u8];
     }
 }
 
@@ -673,7 +696,8 @@ impl App {
         let lmode = crate::login::wall_mode(&self.st.set);
         let syndr = syndr_draws();
         let dots = self.st.set.wall_dots;
-        let full = format!("{key}|{lmode}|{}|{syndr}|{dots}", self.st.set.greet_wall_file);
+        let mark = (syndr && self.st.set.wall_kanji).then(|| (self.st.t, self.res.font.clone()));
+        let full = format!("{key}|{lmode}|{}|{syndr}|{dots}|{}", self.st.set.greet_wall_file, mark.is_some());
         if full == self.wall_key {
             return;
         }
@@ -688,7 +712,9 @@ impl App {
         std::thread::spawn(move || {
             let (img, accent) = prepare(&job);
             if syndr {
-                hand_to_syndr(img.as_ref(), &key, job.w, job.h, dots);
+                // со знаком и без — разные файлы: тот же путь syndr не перечитал бы
+                let file_key = if mark.is_some() { format!("{key}|mark") } else { key.clone() };
+                hand_to_syndr(img.as_ref(), &file_key, job.w, job.h, dots, mark);
             }
             // экрану входа — та же картинка (или своя: greetWall); PNG пишется уже после отправки
             // картинки шеллу
@@ -960,6 +986,15 @@ mod tests {
 #[cfg(test)]
 mod cycle_tests {
     // spectra SPEC-000177: `% list.len()` on an empty table panicked
+    #[test]
+    fn the_mark_is_baked_into_the_corner_of_syndrs_picture() {
+        let mut buf = image::RgbImage::from_pixel(640, 360, image::Rgb([0, 0, 0]));
+        super::stamp_mark(&mut buf, { let s = crate::config::Settings::default(); yarro_px::theme::Theme::new(s.accent_rgb(), s.tint, s.glass, s.lift, s.inner, false) }, "");
+        let lit = |x0: u32, y0: u32| (x0..x0 + 320).flat_map(|x| (y0..y0 + 180).map(move |y| (x, y))).filter(|&(x, y)| buf.get_pixel(x, y).0 != [0, 0, 0]).count();
+        assert!(lit(320, 180) > 50, "the mark sits in the bottom-right quarter");
+        assert_eq!(lit(0, 0), 0, "and nowhere else");
+    }
+
     #[test]
     fn syndr_gets_the_baked_file_and_the_dots() {
         use super::{syndr_changes, syndr_file};
