@@ -306,8 +306,8 @@ pub fn write_yarro(set: &Settings) {
     t.push_str(&shell_start_line(set));
     t.push('\n');
     // password managers mark what they copy (x-kde-passwordManagerHint): such text never goes into the history
-    t.push_str("spawn-sh-at-startup \"wl-paste --type text --watch sh -c 'wl-paste --list-types | grep -qx x-kde-passwordManagerHint && exit 0; exec cliphist store'\"\n");
-    t.push_str("spawn-sh-at-startup \"wl-paste --type image --watch cliphist store\"\n");
+    // one resident watcher for text and pictures alike
+    t.push_str("spawn-sh-at-startup \"wl-paste --watch sh -c 'wl-paste --list-types | grep -qx x-kde-passwordManagerHint && exit 0; exec cliphist store'\"\n");
     put(&d.join("yarro.kdl"), &t);
     // старый niri: include без optional — файл должен быть, хоть и пустой
     if !modern() {
