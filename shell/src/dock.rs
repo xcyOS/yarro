@@ -556,7 +556,12 @@ impl App {
         }
         let mut argv = icons::exec_argv(&it.exec);
         if it.terminal {
-            argv.insert(0, "kitty".into());
+            // the terminal this system has: kitty may not be installed
+            let term = crate::launcher::term();
+            if !term.ends_with("kitty") {
+                argv.insert(0, "-e".into());
+            }
+            argv.insert(0, term);
         }
         App::spawn(&argv);
         self.st.dock_bounce.retain(|b| b.0 != it.id);
