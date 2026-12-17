@@ -51,6 +51,12 @@ fn caffeine_wait_ms(left: u64) -> u64 {
     r + 20
 }
 
+/// обои показаны elapsed назад: wall_park отпустит полную картинку на 20-й секунде; не вышло (её ещё рисуют) — пробовать раз в 5 с
+fn park_wait_ms(elapsed: Duration) -> u64 {
+    let left = Duration::from_secs(20).saturating_sub(elapsed).as_millis() as u64;
+    if left > 0 { left + 50 } else { 5000 }
+}
+
 /// пора ли (раз в every секунд); отмечает время запуска
 fn due(at: &mut Instant, now: Instant, every: u64) -> bool {
     if now.duration_since(*at) + Duration::from_millis(50) >= Duration::from_secs(every) {
@@ -108,6 +114,10 @@ impl App {
         // без событий ядра о питании (нет netlink) зарядку замечаем опросом раз в 5 с, как прежде
         if self.st.sys.bat.is_some() && !crate::watch::power_events() {
             by(5000);
+        }
+        // полная картинка обоев (до 33 МБ) уходит через 20 с после показа (wall_park), а не через минуту с лишним
+        if !self.st.wall_parked && !self.st.locked && self.st.wall.as_ref().is_some_and(|w| w.w.max(w.h) > crate::wall::PARK) {
+            by(park_wait_ms(self.wall_at.elapsed()));
         }
         // кофе со сроком: цифра минут в баре и сам срок
         if let Some(t) = self.st.caffeine.until {
@@ -435,6 +445,12 @@ mod tests {
         assert_eq!(idle_wait_ms(60_000 * 7 + 10_000, Some(5000)), 5000, "a sooner deadline wins");
         assert_eq!(idle_wait_ms(60_000 * 7 + 59_000, Some(5000)), 1050, "the minute wins when it is sooner");
         assert!(idle_wait_ms(0, Some(0)) > 0, "never a busy loop");
+    }
+
+    #[test]
+    fn a_shown_wallpaper_is_parked_on_time_not_a_minute_later() {
+        assert_eq!(park_wait_ms(Duration::from_secs(5)), 15_050);
+        assert_eq!(park_wait_ms(Duration::from_secs(25)), 5000, "still drawn: try again soon, not every second");
     }
 
     #[test]
