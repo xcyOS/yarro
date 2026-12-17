@@ -86,8 +86,7 @@ pub struct Fonts {
 }
 
 /// найденное fc-match за время жизни процесса: смена шрифта (ползунок «пиксельности» ходит
-/// туда-обратно) не запускает его заново по семь раз в нити Wayland. Промахи не запоминаются:
-/// только что поставленный шрифт найдётся со второй попытки
+/// туда-обратно) не запускает его заново по семь раз в нити Wayland. Промахи помнятся недолго (MISSED)
 /// запрос (шаблон, нужное семейство) и найденный файл с номером в нём
 type Found = (String, Option<String>, (String, u32));
 static FOUND: std::sync::Mutex<Vec<Found>> = std::sync::Mutex::new(Vec::new());
@@ -96,12 +95,27 @@ fn fc_find(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
     if let Some(hit) = FOUND.lock().ok()?.iter().find(|(p, w, _)| (p.as_str(), w.as_deref()) == (pattern, want)).map(|x| x.2.clone()) {
         return Some(hit);
     }
-    let r = fc_match(pattern, want)?;
+    let key = (pattern.to_string(), want.map(str::to_string));
+    if MISSED.lock().ok()?.iter().any(|(k, t)| *k == key && t.elapsed() < MISS_FOR) {
+        return None;
+    }
+    let Some(r) = fc_match(pattern, want) else {
+        if let Ok(mut m) = MISSED.lock() {
+            m.retain(|(k, _)| *k != key);
+            m.push((key, std::time::Instant::now()));
+        }
+        return None;
+    };
     if let Ok(mut f) = FOUND.lock() {
-        f.push((pattern.to_string(), want.map(str::to_string), r.clone()));
+        f.push((key.0, key.1, r.clone()));
     }
     Some(r)
 }
+
+/// промахи (Monocraft, Terminess не поставлены): каждая сборка шрифтов запускала fc-match заново,
+/// на cx раз в 10 с. Промах помнится 2 минуты: только что поставленный шрифт найдётся после них
+const MISS_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+static MISSED: std::sync::Mutex<Vec<((String, Option<String>), std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
 
 fn fc_match(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
     // JUSTIFICATION: pattern is a family name from the shell's own font table, never user input that starts with `-`
@@ -536,5 +550,16 @@ mod digit_tests {
             let w: Vec<i32> = "0123456789".chars().map(|c| f.width(face, &c.to_string())).collect();
             assert!(w.iter().all(|&x| x == w[0]), "{face:?}: digit widths differ {w:?}");
         }
+    }
+
+    /// промах fc-match помнится: вторая сборка шрифтов с тем же неустановленным семейством не запускает fc-match
+    #[test]
+    fn a_missing_family_is_not_asked_again() {
+        let pat = "yarro-no-such-family-7f3a";
+        assert_eq!(super::fc_find(pat, Some(pat)), None);
+        let before = super::MISSED.lock().unwrap().iter().filter(|((p, _), _)| p == pat).count();
+        assert_eq!(before, 1);
+        assert_eq!(super::fc_find(pat, Some(pat)), None);
+        assert_eq!(super::MISSED.lock().unwrap().iter().filter(|((p, _), _)| p == pat).count(), 1, "the second miss is answered from memory");
     }
 }

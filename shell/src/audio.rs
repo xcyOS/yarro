@@ -1,4 +1,4 @@
-// Звук через PulseAudio-совместимый слой PipeWire: `pactl subscribe` будит, `pactl -f json`
+// Звук через PulseAudio-совместимый слой PipeWire: события ловит свой клиент (pulsesub.rs), `pactl -f json`
 // отдаёт устройства, громкости и потоки программ. Эквалайзер — свой: parec снимает звук с
 // монитора выхода, БПФ раскладывает на полосы. Пишет звук только пока его кто-то видит.
 
@@ -182,6 +182,19 @@ fn facility_for(l: &str, rec: bool, streams: bool) -> u8 {
     }
 }
 
+/// то же для события родного подписчика (pulsesub): объект уже числом, язык не мешает
+fn facility_of(f: u32, rec: bool, streams: bool) -> u8 {
+    use crate::pulsesub as ps;
+    match f {
+        ps::SOURCE_OUTPUT if rec => REC,
+        ps::SINK => SINK,
+        ps::SOURCE => SOURCE,
+        ps::SINK_INPUT if streams => STREAM,
+        ps::SERVER | ps::CARD => SERVER,
+        _ => 0,
+    }
+}
+
 /// строка `pactl subscribe`, которую мы не поняли: есть номер объекта («#58»), но нет английского « on » (pactl в другой локали:
 /// «Ereignis »ändern« auf Ziel #58»). Тогда лучше переспросить всё, чем молчать: индикатор и OSD не должны застыть
 fn unrecognised(l: &str) -> bool {
@@ -310,33 +323,55 @@ pub fn spawn(tx: Sender<Msg>) {
                 let t0 = std::time::Instant::now();
                 let mut last = query();
                 let _ = tx2.send(Msg::Audio(last.clone()));
-                // события — по-английски в любой локали: facility() разбирает именно такие строки (в немецкой было «auf Ziel», и всё молчало)
-                let Ok(mut c) = crate::proc::owned(Command::new("pactl").arg("subscribe").env("LC_ALL", "C").env_remove("LANGUAGE").stdout(Stdio::piped()).stderr(Stdio::null())).spawn() else {
-                    std::thread::sleep(std::time::Duration::from_secs(30));
-                    continue;
-                };
-                // stdout у piped-ребёнка есть всегда; паники в потоке звука не будет в любом случае
-                let Some(out) = c.stdout.take() else {
-                    let _ = c.kill();
-                    let _ = c.wait();
-                    continue;
-                };
-                let ltx = ltx.clone();
-                std::thread::spawn(move || {
-                    let mut last_unknown: Option<std::time::Instant> = None;
-                    for l in BufReader::new(out).lines() {
-                        let Ok(l) = l else { break };
-                        let f = facility(&l);
-                        if f != 0 {
-                            let _ = ltx.send(f);
-                        } else if unrecognised(&l) && last_unknown.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
-                            // не больше раза в секунду: страховка от лавины событий
-                            last_unknown = Some(std::time::Instant::now());
-                            let _ = ltx.send(ALL);
-                        }
+                // родной подписчик (pulsesub): ни одного резидентного pactl; не вышло — `pactl subscribe`, как раньше
+                let mut child = None;
+                match crate::pulsesub::Sub::connect() {
+                    Ok(mut sub) => {
+                        let ltx = ltx.clone();
+                        std::thread::Builder::new()
+                            .name("audio-sub".into())
+                            .spawn(move || {
+                                while let Ok(e) = sub.next() {
+                                    let f = facility_of(e.facility, WANT_REC.load(Ordering::Relaxed), WANT_STREAMS.load(Ordering::Relaxed));
+                                    if f != 0 {
+                                        let _ = ltx.send(f);
+                                    }
+                                }
+                                let _ = ltx.send(GONE);
+                            })
+                            .ok();
                     }
-                    let _ = ltx.send(GONE);
-                });
+                    Err(_) => {
+                        // события — по-английски в любой локали: facility() разбирает именно такие строки (в немецкой было «auf Ziel», и всё молчало)
+                        let Ok(mut c) = crate::proc::owned(Command::new("pactl").arg("subscribe").env("LC_ALL", "C").env_remove("LANGUAGE").stdout(Stdio::piped()).stderr(Stdio::null())).spawn() else {
+                            std::thread::sleep(std::time::Duration::from_secs(30));
+                            continue;
+                        };
+                        // stdout у piped-ребёнка есть всегда; паники в потоке звука не будет в любом случае
+                        let Some(out) = c.stdout.take() else {
+                            let _ = c.kill();
+                            let _ = c.wait();
+                            continue;
+                        };
+                        child = Some(c);
+                        let ltx = ltx.clone();
+                        std::thread::spawn(move || {
+                            let mut last_unknown: Option<std::time::Instant> = None;
+                            for l in BufReader::new(out).lines() {
+                                let Ok(l) = l else { break };
+                                let f = facility(&l);
+                                if f != 0 {
+                                    let _ = ltx.send(f);
+                                } else if unrecognised(&l) && last_unknown.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
+                                    // не больше раза в секунду: страховка от лавины событий
+                                    last_unknown = Some(std::time::Instant::now());
+                                    let _ = ltx.send(ALL);
+                                }
+                            }
+                            let _ = ltx.send(GONE);
+                        });
+                    }
+                }
                 while let Ok(mut what) = lrx.recv() {
                     if what & GONE != 0 {
                         break;
@@ -365,8 +400,10 @@ pub fn spawn(tx: Sender<Msg>) {
                         break;
                     }
                 }
-                let _ = c.kill();
-                let _ = c.wait();
+                if let Some(mut c) = child {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
                 wait = if t0.elapsed().as_secs() < 10 { (wait * 2).min(30) } else { 2 };
                 std::thread::sleep(std::time::Duration::from_secs(wait));
             }
@@ -522,6 +559,23 @@ mod tests {
         assert_eq!(facility_for("Event 'change' on sink #58", false, false), SINK, "the bar's volume is always followed");
         assert_eq!(facility_for("Event 'new' on source-output #7", true, false), REC);
         assert_eq!(facility_for("Event 'new' on source-output #7", false, false), 0);
+    }
+
+    #[test]
+    fn native_events_ask_the_same_as_pactl_lines() {
+        use super::{facility_for, facility_of, REC, SERVER, SINK, SOURCE, STREAM};
+        use crate::pulsesub as ps;
+        assert_eq!(facility_of(ps::SINK, false, false), SINK);
+        assert_eq!(facility_of(ps::SOURCE, false, false), SOURCE);
+        assert_eq!(facility_of(ps::SINK_INPUT, false, false), 0);
+        assert_eq!(facility_of(ps::SINK_INPUT, false, true), STREAM);
+        assert_eq!(facility_of(ps::SOURCE_OUTPUT, false, true), 0);
+        assert_eq!(facility_of(ps::SOURCE_OUTPUT, true, false), REC);
+        assert_eq!(facility_of(ps::CARD, false, false), SERVER);
+        assert_eq!(facility_of(5, true, true), 0, "clients and modules ask nothing");
+        for (line, f) in [("Event 'change' on sink #1", ps::SINK), ("Event 'new' on sink-input #3", ps::SINK_INPUT), ("Event 'change' on server", ps::SERVER)] {
+            assert_eq!(facility_for(line, true, true), facility_of(f, true, true), "{line}");
+        }
     }
 
     /// события pactl: английские разбираются, чужая локаль не молчит, а лишние строки не будят
