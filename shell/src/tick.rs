@@ -282,8 +282,10 @@ impl App {
                 self.session_tick();
                 self.templates_tick();
             }
-            // профиль могли сменить снаружи (powerprofilesctl, другой апплет)
-            if due(&mut self.every.profile, now, 15) && self.st.set.on_bar("profile") {
+            // профиль могли сменить снаружи (powerprofilesctl, другой апплет): обычно об этом говорит сигнал демона
+            // (profile::spawn_watch); без него — опрос раз в 15 с, как прежде
+            let every = if crate::profile::watching() { 600 } else { 15 };
+            if due(&mut self.every.profile, now, every) && self.st.set.on_bar("profile") {
                 crate::profile::refresh(None, self.tx.clone());
             }
         }

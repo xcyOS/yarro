@@ -923,6 +923,7 @@ pub fn run() {
         App::spawn(&["yarro-agents".to_string()]);
     }
     crate::profile::refresh(None, tx.clone());
+    crate::profile::spawn_watch(tx.clone());
     audio::spawn(tx.clone());
     media::spawn(tx.clone());
     net::spawn_bt(tx.clone());
