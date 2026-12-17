@@ -22,6 +22,20 @@ pub(crate) fn wants_seconds(st: &State) -> bool {
     clock || shown || watch || LIVE_MODULES.iter().any(|m| s.on_bar(m)) || crate::widgetkind::any_needs(&s.widgets, crate::widgetkind::Need::Seconds)
 }
 
+/// на баре есть секундное: живые датчики или часы с секундами
+fn bar_live(s: &crate::config::Settings) -> bool {
+    (s.clock_seconds && (s.on_bar("clock") || s.on_bar("notchdyn"))) || LIVE_MODULES.iter().any(|m| s.on_bar(m))
+}
+
+/// что из замера датчиков и сроков показывают остальные модули бара (сеть, батарея, диск, минуты кофе);
+/// их смена — повод нарисовать бар, когда он сам не секундный
+pub(crate) type BarSeen = (bool, bool, Option<crate::sys::Bat>, u32, Option<u64>);
+
+fn bar_seen(st: &State) -> BarSeen {
+    let s = &st.sys;
+    (s.online, s.wifi, s.bat, (s.disk * 100.0).round() as u32, st.caffeine.left_min())
+}
+
 /// сколько ждать в покое: до начала следующей минуты (с запасом 50 мс, чтобы часы уже видели новую), но не дольше cap
 pub(crate) fn idle_wait_ms(unix_ms: u64, cap: Option<u64>) -> u64 {
     let to_min = 60_000 - unix_ms % 60_000 + 50;
@@ -227,13 +241,25 @@ impl App {
             }
             let lt = local_now();
             let sec_needed = self.st.set.clock_seconds || crate::widgetkind::any_needs(&self.st.set.widgets, crate::widgetkind::Need::Seconds);
-            if sec_needed || lt.min != self.last_min {
-                self.last_min = lt.min;
-                self.dirty_where(|k| matches!(k, SKind::Bar | SKind::Widget(_) | SKind::Popup));
+            let minute = std::mem::replace(&mut self.last_min, lt.min) != lt.min;
+            // бар — только если на нём что-то секундное или то, что показывают его модули, сдвинулось: секунды
+            // виджета часов не причина рисовать заново и бар (кадр совпал бы, но рисовка и отпечаток — каждую секунду)
+            let seen = bar_seen(&self.st);
+            let bar = minute || bar_live(&self.st.set) || seen != self.bar_seen;
+            self.bar_seen = seen;
+            if minute {
+                self.dirty_where(|k| matches!(k, SKind::Widget(_)));
+            } else if sec_needed {
+                let ws: Vec<u32> = self.st.set.widgets.iter().filter(|w| crate::widgetkind::any_needs(std::slice::from_ref(*w), crate::widgetkind::Need::Seconds)).map(|w| w.id).collect();
+                self.dirty_where(|k| matches!(k, SKind::Widget(id) if ws.contains(id)));
+            }
+            if minute || sec_needed {
+                self.dirty(&SKind::Popup);
                 for l in self.lock_surfs.iter_mut() {
                     l.dirty = true;
                 }
-            } else {
+            }
+            if bar {
                 self.dirty(&SKind::Bar);
             }
             self.check_settings_file();
@@ -379,6 +405,24 @@ mod tests {
         let mut s = st();
         s.modal = Some(Modal::Settings);
         assert!(wants_seconds(&s), "an open window shows live state");
+    }
+
+    #[test]
+    fn a_seconds_widget_does_not_repaint_the_bar_every_second() {
+        let mut s = st();
+        assert!(wants_seconds(&s) && !bar_live(&s.set), "the default clock widget ticks, the default bar does not");
+        s.set.bar_right.push("cpu".into());
+        assert!(bar_live(&s.set));
+        let mut s = st();
+        s.set.clock_seconds = true;
+        assert!(bar_live(&s.set));
+        // what the other modules show: a change repaints the bar even on a quiet second
+        let a = bar_seen(&s);
+        s.sys.online = !s.sys.online;
+        assert_ne!(bar_seen(&s), a, "net went away");
+        s.sys.online = !s.sys.online;
+        s.sys.bat = Some(crate::sys::Bat { pct: 41, ..Default::default() });
+        assert_ne!(bar_seen(&s), a, "the battery moved");
     }
 
     #[test]

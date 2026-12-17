@@ -569,6 +569,8 @@ pub struct App {
     /// когда тик: в покое — к началу следующей минуты (tick.rs); событие может приблизить его, не отдалить
     pub(crate) next_tick: Instant,
     pub(crate) every: crate::tick::Every,
+    /// что показывали несекундные модули бара на прошлом замере (tick.rs)
+    pub(crate) bar_seen: crate::tick::BarSeen,
     pub(crate) palette_written: String,
     /// обои: ключ того, из чего собрана текущая картинка, и номер последнего задания
     pub wall_key: String,
@@ -880,6 +882,7 @@ pub fn run() {
         last_min: 99,
         next_tick: Instant::now() + Duration::from_millis(300),
         every: crate::tick::Every::new(Instant::now()),
+        bar_seen: Default::default(),
         palette_written: String::new(),
         wall_key: String::new(),
         wall_job: 0,
