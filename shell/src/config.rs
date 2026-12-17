@@ -132,7 +132,7 @@ impl Default for Widget {
             color: "accent".into(),
             frame: true,
             label: true,
-            seconds: true,
+            seconds: false,
             date: true,
             text: String::new(),
             layout: String::new(),

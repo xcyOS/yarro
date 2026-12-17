@@ -382,13 +382,13 @@ mod tests {
     }
 
     #[test]
-    fn the_default_desktop_needs_no_second_tick_once_its_clock_widget_hides_seconds() {
+    fn the_default_desktop_needs_no_second_tick() {
         let mut s = st();
-        assert!(wants_seconds(&s), "the default clock widget shows seconds");
+        assert!(!wants_seconds(&s), "default clock widget and bar clock in minutes, net, battery, profile, caffeine: all change at most once a minute");
         for w in s.set.widgets.iter_mut() {
-            w.seconds = false;
+            w.seconds = true;
         }
-        assert!(!wants_seconds(&s), "bar clock without seconds, net, battery, profile, caffeine: all change at most once a minute");
+        assert!(wants_seconds(&s), "a clock widget with seconds ticks every second");
     }
 
     #[test]
@@ -422,7 +422,10 @@ mod tests {
     #[test]
     fn a_seconds_widget_does_not_repaint_the_bar_every_second() {
         let mut s = st();
-        assert!(wants_seconds(&s) && !bar_live(&s.set), "the default clock widget ticks, the default bar does not");
+        for w in s.set.widgets.iter_mut() {
+            w.seconds = true;
+        }
+        assert!(wants_seconds(&s) && !bar_live(&s.set), "a seconds clock widget ticks, the default bar does not");
         s.set.bar_right.push("cpu".into());
         assert!(bar_live(&s.set));
         let mut s = st();

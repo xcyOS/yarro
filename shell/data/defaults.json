@@ -260,5 +260,5 @@
   "barPills": false,
   "kbdLight": "idle_battery",
   "kbdIdleSecs": 20,
-  "widgets": [{"anim":"scroll","color":"accent","date":true,"frame":false,"fx":-1.0,"fy":-1.0,"id":1,"kind":"clock","label":true,"layout":"","on":true,"panel":"","seconds":true,"size":"m","source":"cpu","style":"bars","text":"","x":48,"y":72}]
+  "widgets": [{"anim":"scroll","color":"accent","date":true,"frame":false,"fx":-1.0,"fy":-1.0,"id":1,"kind":"clock","label":true,"layout":"","on":true,"panel":"","seconds":false,"size":"m","source":"cpu","style":"bars","text":"","x":48,"y":72}]
 }
