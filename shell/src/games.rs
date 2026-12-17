@@ -129,6 +129,10 @@ impl App {
             // вышли из полноэкранного: накопившееся под ним — нарисовать
             self.flush();
         }
+        // «кофе само» — сразу, а не на следующем тике: в покое тот приходит раз в минуту
+        if was != full {
+            self.caffeine_auto();
+        }
         let gm = &mut self.st.game;
         if game == gm.game {
             return;
@@ -363,5 +367,18 @@ mod list_tests {
         assert_eq!(next_setting(&g("", ""), false), ["preset", "x", "balanced"], "none yet: the first");
         assert_eq!(next_setting(&g("", ""), true), ["set", "x", "gpu", "integrated"], "auto is the first of the cards");
         assert_eq!(next_setting(&g("", "discrete"), true), ["set", "x", "gpu", "auto"]);
+    }
+}
+
+#[cfg(test)]
+mod caffeine_tests {
+    /// the idle tick comes once a minute: «coffee by itself» must follow a window going fullscreen (or leaving it) where the
+    /// change is seen, not wait for the tick
+    #[test]
+    fn going_fullscreen_moves_the_coffee_at_once() {
+        let src = include_str!("games.rs");
+        let body = &src[src.find("fn game_sync").expect("game_sync")..];
+        let body = &body[..body.find("\n    }\n").expect("end of game_sync")];
+        assert!(body.contains("self.caffeine_auto()"), "game_sync no longer runs caffeine_auto");
     }
 }
