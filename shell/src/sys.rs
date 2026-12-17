@@ -74,6 +74,17 @@ pub struct Sys {
     pub gpu_sleep: bool,
     /// батарея ноутбука; None — батареи нет
     pub bat: Option<Bat>,
+    bat_at: Option<std::time::Instant>,
+    disk_at: Option<std::time::Instant>,
+}
+
+/// прошло ли every секунд с прошлого раза (или раза ещё не было); отмечает этот
+fn stale(at: &mut Option<std::time::Instant>, now: std::time::Instant, every: u64) -> bool {
+    if at.is_some_and(|t| now.duration_since(t) + std::time::Duration::from_millis(50) < std::time::Duration::from_secs(every)) {
+        return false;
+    }
+    *at = Some(now);
+    true
 }
 
 /// датчики amdgpu: hwmon temp1_input (edge) и gpu_busy_percent той же карты
@@ -324,11 +335,13 @@ impl Sys {
                 }
             });
         }
-        // батарея меняется медленно: раз в 5 с (и сразу, если её вставили/вынули — тоже за 5 с)
-        if self.tick.is_multiple_of(5) {
+        // батарея меняется медленно: раз в 5 с (вставили зарядку — скажет и событие ядра, watch.rs); диск и адрес — раз в 30 с.
+        // Сроки по часам, а не по номеру замера: в покое замер раз в минуту, и каждый пятый был бы раз в пять минут
+        let now = std::time::Instant::now();
+        if stale(&mut self.bat_at, now, 5) {
             self.bat = read_bat();
         }
-        if self.tick % 30 == 1 {
+        if stale(&mut self.disk_at, now, 30) {
             if let Ok(st) = nix_statvfs("/") {
                 self.disk = st;
             }
@@ -343,6 +356,24 @@ impl Sys {
         }
         self.h_rx.push(self.rx as f32);
         self.h_tx.push(self.tx as f32);
+    }
+
+    /// маршрут или адрес поменялся (событие ядра, watch.rs): перечитать, в сети ли и через что; true — для бара что-то изменилось
+    pub fn net_changed(&mut self) -> bool {
+        let was = (self.online, self.wifi, self.iface.clone(), self.ip.clone());
+        // счётчики байтов тоже обновятся: скорость между замерами считается по их времени, prev_net остаётся верным
+        if let Some((rx, tx)) = self.read_net() {
+            self.prev_net = Some((rx, tx, std::time::Instant::now()));
+        }
+        self.ip = local_ip(&self.iface);
+        was != (self.online, self.wifi, self.iface.clone(), self.ip.clone())
+    }
+
+    /// питание поменялось (зарядку вставили или вынули, событие ядра): перечитать батарею; true — поменялась
+    pub fn bat_changed(&mut self) -> bool {
+        let b = read_bat();
+        self.bat_at = Some(std::time::Instant::now());
+        std::mem::replace(&mut self.bat, b) != b
     }
 
     pub fn series(&self, src: &str) -> (&Series, f32) {
@@ -415,4 +446,34 @@ pub fn rate(b: f64) -> String {
 pub fn self_mem_mb() -> f32 {
     let get = |f: &str, k: &str| fs::read_to_string(f).ok().and_then(|t| kv_num(&t, k));
     get("/proc/self/smaps_rollup", "Pss:").or_else(|| get("/proc/self/status", "VmRSS:")).map(|kb| kb as f32 / 1024.0).unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// батарея раз в 5 с, диск раз в 30 с — по часам: замер раз в минуту (покой) читает их каждый раз,
+    /// а не каждый пятый (раз в пять минут) и тридцатый (раз в полчаса)
+    #[test]
+    fn slow_readings_go_by_the_clock() {
+        let t0 = Instant::now();
+        let mut at = None;
+        assert!(stale(&mut at, t0, 5), "the first time always reads");
+        assert!(!stale(&mut at, t0 + Duration::from_secs(1), 5));
+        assert!(stale(&mut at, t0 + Duration::from_secs(5), 5));
+        assert!(stale(&mut at, t0 + Duration::from_secs(65), 30), "a minute later: read again");
+    }
+
+    #[test]
+    fn a_minute_apart_sample_reads_the_battery_and_the_disk() {
+        let mut s = Sys::default();
+        s.sample();
+        let first = (s.bat_at, s.disk_at);
+        assert!(first.0.is_some() && first.1.is_some());
+        s.bat_at = s.bat_at.map(|t| t - Duration::from_secs(60));
+        s.disk_at = s.disk_at.map(|t| t - Duration::from_secs(60));
+        s.sample();
+        assert!(s.bat_at > first.0.map(|t| t - Duration::from_secs(60)) && s.disk_at > first.1.map(|t| t - Duration::from_secs(60)));
+    }
 }

@@ -151,6 +151,8 @@ pub struct LockSurf {
 }
 
 pub enum Msg {
+    /// файлы или ядро: что-то поменялось (watch.rs)
+    Watch(crate::watch::Event),
     /// ответ yarro-updates (updpage.rs): что ждёт обновления, или почему не вышло спросить
     Ups(Result<yarro_updates::model::UpdState, String>),
     /// what the health service found (health.rs): every five minutes and on request
@@ -564,6 +566,9 @@ pub struct App {
     pub(crate) set_mtime: Option<std::time::SystemTime>,
     pub(crate) last_sample: Instant,
     pub(crate) last_min: u32,
+    /// когда тик: в покое — к началу следующей минуты (tick.rs); событие может приблизить его, не отдалить
+    pub(crate) next_tick: Instant,
+    pub(crate) every: crate::tick::Every,
     pub(crate) palette_written: String,
     /// обои: ключ того, из чего собрана текущая картинка, и номер последнего задания
     pub wall_key: String,
@@ -873,6 +878,8 @@ pub fn run() {
         set_mtime: std::fs::metadata(config::settings_path()).and_then(|m| m.modified()).ok(),
         last_sample: Instant::now(),
         last_min: 99,
+        next_tick: Instant::now() + Duration::from_millis(300),
+        every: crate::tick::Every::new(Instant::now()),
         palette_written: String::new(),
         wall_key: String::new(),
         wall_job: 0,
@@ -959,6 +966,7 @@ pub fn run() {
             })
             .expect("timer");
     }
+    crate::watch::spawn(app.tx.clone());
     // the health service: a first look 20 s after the start, then every five minutes; a thread does the looking (a few small programs),
     // the shell only receives the findings
     handle
@@ -968,12 +976,6 @@ pub fn run() {
                 let _ = tx.send(Msg::Health(crate::health::evaluate(&crate::health::probe())));
             });
             TimeoutAction::ToDuration(Duration::from_secs(300))
-        })
-        .expect("timer");
-    handle
-        .insert_source(Timer::from_duration(Duration::from_millis(300)), |_, _, app: &mut App| {
-            app.tick();
-            TimeoutAction::ToDuration(app.tick_interval())
         })
         .expect("timer");
 
@@ -991,8 +993,18 @@ pub fn run() {
     }
     app.flush();
     loop {
-        if ev.dispatch(Some(Duration::from_secs(5)), &mut app).is_err() {
+        // the tick is the loop's own deadline, not a timer source: an event that wants it sooner (a popup opened while the
+        // idle tick waits for the next minute) brings it forward without re-arming anything
+        let wait = app.next_tick.saturating_duration_since(Instant::now());
+        if ev.dispatch(Some(wait), &mut app).is_err() {
             break;
+        }
+        let now = Instant::now();
+        if now >= app.next_tick {
+            app.tick();
+            app.next_tick = Instant::now() + app.tick_interval();
+        } else {
+            app.next_tick = app.next_tick.min(now + app.tick_interval());
         }
         app.flush();
         if app.quit || app.restart {

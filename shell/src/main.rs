@@ -8,6 +8,7 @@
 pub use yarro_px::{font, gfx, icons, theme};
 
 mod a11y;
+mod watch;
 mod initsys;
 mod agents;
 mod barmods;

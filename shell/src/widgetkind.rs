@@ -127,7 +127,8 @@ pub fn needs(id: &str, need: Need) -> bool {
 
 /// включён ли хоть один виджет, которому нужно `need`
 pub fn any_needs(widgets: &[Widget], need: Need) -> bool {
-    widgets.iter().any(|w| w.on && needs(&w.kind, need))
+    // часы без секунд (ни стрелки, ни мигающего двоеточия) меняются раз в минуту: секундный тик им не нужен
+    widgets.iter().any(|w| w.on && needs(&w.kind, need) && !(need == Need::Seconds && w.kind == "clock" && !w.seconds))
 }
 
 /// размер окна виджета: карточка класса s / m (любой другой) / l, по бокам и снизу поле под тень (MARGIN: мягкая тень уходит на 12 px, раньше
@@ -239,6 +240,18 @@ mod tests {
         assert_eq!(canvas("clock", "l"), (320 + 24, 196 + 16 + 12));
         assert_eq!(canvas("sky", "m"), (380 + 24, 188 + 16 + 12));
         assert_eq!(canvas("nope", "l"), (400 + 24, 184 + 16 + 12));
+    }
+
+    #[test]
+    fn a_clock_without_seconds_needs_no_second_tick() {
+        let mut w = Widget { kind: "clock".into(), on: true, seconds: false, ..Default::default() };
+        assert!(!any_needs(std::slice::from_ref(&w), Need::Seconds));
+        w.seconds = true;
+        assert!(any_needs(std::slice::from_ref(&w), Need::Seconds));
+        w.on = false;
+        assert!(!any_needs(std::slice::from_ref(&w), Need::Seconds), "a widget that is off needs nothing");
+        let g = Widget { kind: "graph".into(), on: true, ..Default::default() };
+        assert!(any_needs(&[g], Need::Seconds));
     }
 
     #[test]
