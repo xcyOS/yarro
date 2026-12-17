@@ -168,8 +168,8 @@ impl App {
             self.dirty(&SKind::Bar);
             self.dirty(&SKind::Popup);
         }
-        // запись экрана началась или кончилась (xcy-shot record): точка в баре
-        let rec = crate::recording::running().is_some();
+        // запись экрана началась или кончилась (xcy-shot record): точка в баре. Начало приносит inotify (on_watch)
+        let rec = crate::watch::recording_polled(self.st.recording) && crate::recording::running().is_some();
         if rec != self.st.recording {
             self.st.recording = rec;
             self.dirty(&SKind::Bar);
@@ -272,7 +272,10 @@ impl App {
             if bar {
                 self.dirty(&SKind::Bar);
             }
-            self.check_settings_file();
+            // файл настроек под inotify: правку приносит on_watch, лишний stat на каждом тике не нужен
+            if crate::watch::settings_polled() {
+                self.check_settings_file();
+            }
             self.need_tick();
             self.welcome_tick();
             self.skwd_tick();
