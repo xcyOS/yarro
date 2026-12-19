@@ -498,14 +498,19 @@ fn update(y: &Sty, args: &[&str]) -> i32 {
             println!();
             0
         }
-        "log" => match std::fs::read_to_string(crate::update::log_path()) {
-            Ok(t) => {
+        "log" => match update_log(&crate::update::log_path()) {
+            Ok(Some(t)) => {
                 print!("{t}");
                 0
             }
-            Err(_) => {
+            Ok(None) => {
                 println!("{}", crate::tf!("обновлений ещё не было", "no update yet", "ainda sem atualização"));
                 0
+            }
+            // журнал есть, но не читается (права, не UTF-8, диск): это не «обновлений не было»
+            Err(e) => {
+                eprintln!("{}: {e}", crate::update::log_path().display());
+                1
             }
         },
         "need" => crate::need::cli(y, raw),
@@ -526,6 +531,15 @@ fn update(y: &Sty, args: &[&str]) -> i32 {
             help_update(y);
             2
         }
+    }
+}
+
+/// журнал обновлений: None — только когда файла нет; любая другая ошибка чтения — ошибка
+fn update_log(path: &std::path::Path) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -688,6 +702,27 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod update_log_tests {
+    use super::update_log;
+
+    /// SPEC-050206: an unreadable log was reported as "no update yet"
+    #[test]
+    fn only_a_missing_log_means_no_update_yet() {
+        let dir = std::env::temp_dir().join(format!("yarro-update-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(update_log(&dir.join("absent.log")).unwrap(), None);
+        let log = dir.join("update.log");
+        std::fs::write(&log, "updated\n").unwrap();
+        assert_eq!(update_log(&log).unwrap().as_deref(), Some("updated\n"));
+        // a directory in the log's place stands for any read error: it must not read as "no update"
+        assert!(update_log(&dir).is_err());
+        std::fs::write(&log, [0xff, 0xfe]).unwrap();
+        assert!(update_log(&log).is_err(), "a log that is not UTF-8 is an error, not missing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
 
 #[cfg(test)]
 mod version_tests {
